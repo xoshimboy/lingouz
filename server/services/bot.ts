@@ -1,10 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Bot, InlineKeyboard, webhookCallback } from 'grammy';
+import { generateText } from 'ai';
 import type { Request, Response } from 'express';
 import { serverConfig } from '../config.ts';
 import { computeLeaderboardRanks, db } from '../db.ts';
 import { getTashkentWeekInfo } from '../../src/lib/winter.ts';
+
+const AI_MODEL = 'google/gemini-2.5-flash';
+const AI_SYSTEM_PROMPT =
+  "Siz LingoUZ ta'lim platformasining yordamchisisiz. Ingliz tili, CapCut video montaj, mobilografiya va kompyuter savodxonligi bo'yicha qisqa, aniq va o'zbek tilida javob bering. Platforma bo'yicha savollarda foydalanuvchini /kurslar yoki Mini App ga yo'naltiring.";
+const AI_MAX_OUTPUT_TOKENS = 600;
+const AI_HISTORY_LIMIT = 10;
+
+type ChatTurn = { role: 'user' | 'assistant'; content: string };
+const aiChatHistory = new Map<number, ChatTurn[]>();
 
 function escapeHtml(text: string): string {
   return String(text)
@@ -343,6 +353,33 @@ class TelegramBotManager {
           `Havolangiz:\n<code>${escapeHtml(refUrl)}</code>`,
         { parse_mode: 'HTML' }
       );
+    });
+
+    bot.on('message:text', async (ctx) => {
+      const userText = ctx.message.text.trim();
+      if (!userText || userText.startsWith('/')) return;
+
+      const chatId = ctx.chat.id;
+      const history = aiChatHistory.get(chatId) ?? [];
+      const messages: ChatTurn[] = [...history, { role: 'user', content: userText }];
+
+      await ctx.replyWithChatAction('typing');
+      try {
+        const { text } = await generateText({
+          model: AI_MODEL,
+          system: AI_SYSTEM_PROMPT,
+          messages,
+          maxOutputTokens: AI_MAX_OUTPUT_TOKENS,
+        });
+        const answer = text.trim() || "Javob topa olmadim. Savolingizni boshqacha yozib ko'ring.";
+        aiChatHistory.set(
+          chatId,
+          [...messages, { role: 'assistant' as const, content: answer }].slice(-AI_HISTORY_LIMIT)
+        );
+        await ctx.reply(answer);
+      } catch {
+        await ctx.reply("Hozir AI javob bera olmadi. Birozdan so'ng qayta urinib ko'ring.");
+      }
     });
 
     bot.catch((err) => {
