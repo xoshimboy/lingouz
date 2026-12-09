@@ -1,0 +1,6 @@
+{
+  "name": "LingoUZ",
+  "description": "O'zbek tilida so'zlashuvchilar uchun ingliz tili o'rganish ilovasi — kundalik maqsadlar, statistika va 7 ta interaktiv o'yin.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

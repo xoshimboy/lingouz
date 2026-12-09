@@ -1,0 +1,1246 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { serverConfig } from '../config.ts';
+import { computeLeaderboardRanks, db, resolveUserAdminRole, type AdminRole } from '../db.ts';
+import {
+  createRateLimiter,
+  hashPasscode,
+  signJwt,
+  verifyJwt,
+  verifyPasscode,
+  verifyTelegramInitData,
+} from '../security.ts';
+import { botManager } from '../services/bot.ts';
+import { ttsService } from '../services/tts.ts';
+import { realtimeHub } from '../ws.ts';
+import { calculateAccuracy, calculateLevel } from '../../src/lib/logic.ts';
+import { getTashkentWeekInfo } from '../../src/lib/winter.ts';
+import { requireAdminAuth, type AuthedRequest } from './middleware.ts';
+
+const adminRouter = Router();
+const loginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, maxRequests: 25 });
+
+function escapeCsvCell(value: string | number | boolean): string {
+  const str = String(value ?? '');
+  // Prevent CSV formula injection
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+adminRouter.get('/status', (_req, res) => {
+  const state = db.getState();
+  const hasPasscodeAdmin = state.adminUsers.some((a) => Boolean(a.passcodeHash));
+  res.json({
+    needsBootstrap: !hasPasscodeAdmin && !serverConfig.adminPasscode,
+    hasBotToken: botManager.isConfigured(),
+    ttsConfigured: ttsService.isConfigured(),
+  });
+});
+
+adminRouter.post('/bootstrap', loginLimiter, (req, res) => {
+  const state = db.getState();
+  const hasPasscodeAdmin = state.adminUsers.some((a) => Boolean(a.passcodeHash));
+  if (hasPasscodeAdmin || serverConfig.adminPasscode) {
+    res.status(409).json({ error: 'Admin hisob allaqachon yaratilgan' });
+    return;
+  }
+
+  const schema = z.object({
+    name: z.string().trim().min(2).max(40),
+    passcode: z.string().min(8).max(72),
+    telegramId: z.string().trim().max(40).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Ism va kamida 8 belgili parol kiriting" });
+    return;
+  }
+
+  const cleanUserId = parsed.data.telegramId?.trim() || undefined;
+  const owner = {
+    id: `adm-${Date.now()}`,
+    name: parsed.data.name,
+    telegramId: cleanUserId,
+    role: 'owner' as const,
+    passcodeHash: hashPasscode(parsed.data.passcode),
+    createdAt: new Date().toISOString(),
+  };
+  state.adminUsers.push(owner);
+  db.addAudit(
+    owner.id,
+    owner.name,
+    'ADMIN_BOOTSTRAP',
+    'admin',
+    owner.id,
+    cleanUserId ? `Birinchi Bosh admin yaratildi (ID: ${cleanUserId})` : 'Birinchi Bosh admin yaratildi'
+  );
+  db.save();
+
+  const token = signJwt(
+    { sub: owner.id, kind: 'admin', role: owner.role, name: owner.name },
+    serverConfig.jwtSecret,
+    60 * 60 * 12
+  );
+  res.json({
+    token,
+    admin: { id: owner.id, name: owner.name, role: owner.role, telegramId: owner.telegramId },
+  });
+});
+
+adminRouter.post('/login', loginLimiter, (req, res) => {
+  const schema = z.object({
+    userId: z.string().trim().max(64).optional(),
+    userToken: z.string().max(2048).optional(),
+    passcode: z.string().min(1).max(72).optional(),
+    initData: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Kirish ma'lumotlari noto'g'ri" });
+    return;
+  }
+
+  const state = db.getState();
+  const { userId, userToken, passcode, initData } = parsed.data;
+
+  // 1. Verified App User Session + User ID Admin Verification
+  if (userToken) {
+    const verifiedUserJwt = verifyJwt(userToken, serverConfig.jwtSecret);
+    if (!verifiedUserJwt || verifiedUserJwt.kind !== 'user') {
+      res.status(401).json({ error: 'Foydalanuvchi sessiyasi yaroqsiz' });
+      return;
+    }
+    const appUser = state.users.find((u) => u.id === verifiedUserJwt.sub);
+    if (!appUser) {
+      res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
+      return;
+    }
+    if (userId && userId !== appUser.id && userId !== appUser.telegramId) {
+      res.status(403).json({ error: "User ID joriy hisobingizga mos kelmadi" });
+      return;
+    }
+
+    const role = resolveUserAdminRole(state, appUser);
+    if (!role) {
+      res.status(403).json({
+        error: `User ID (${appUser.telegramId}) admin ro'yxatiga kiritilmagan`,
+      });
+      return;
+    }
+
+    const matchedAdmin = state.adminUsers.find(
+      (a) => a.telegramId === appUser.telegramId || a.telegramId === appUser.id
+    );
+    const adminId = matchedAdmin?.id || `adm-uid-${appUser.telegramId}`;
+    const adminName = matchedAdmin?.name || appUser.name;
+    const token = signJwt(
+      { sub: adminId, kind: 'admin', role, name: adminName },
+      serverConfig.jwtSecret,
+      60 * 60 * 12
+    );
+    res.json({
+      token,
+      admin: { id: adminId, name: adminName, role, telegramId: appUser.telegramId },
+    });
+    return;
+  }
+
+  // 2. Telegram Mini App initData Admin verification
+  if (initData) {
+    const verified = verifyTelegramInitData(initData, serverConfig.botToken);
+    if (!verified) {
+      res.status(401).json({ error: 'Telegram imzosi yaroqsiz' });
+      return;
+    }
+    const tgId = String(verified.user.id);
+    const matchedAdmin = state.adminUsers.find((a) => a.telegramId === tgId);
+    const isEnvOwner = serverConfig.adminTelegramIds.includes(tgId);
+    if (!matchedAdmin && !isEnvOwner) {
+      res.status(403).json({ error: 'Bu Telegram hisobda admin huquqi yo‘q' });
+      return;
+    }
+
+    const admin = matchedAdmin || {
+      id: `adm-tg-${tgId}`,
+      name: verified.user.first_name || 'Telegram Admin',
+      role: 'owner' as AdminRole,
+      telegramId: tgId,
+    };
+
+    const token = signJwt(
+      { sub: admin.id, kind: 'admin', role: admin.role, name: admin.name },
+      serverConfig.jwtSecret,
+      60 * 60 * 12
+    );
+    res.json({
+      token,
+      admin: { id: admin.id, name: admin.name, role: admin.role, telegramId: tgId },
+    });
+    return;
+  }
+
+  // 3. Passcode verification (optionally bound to Admin User ID)
+  if (!passcode) {
+    res.status(400).json({ error: 'Parol yoki tasdiqlangan User ID sessiyasini kiriting' });
+    return;
+  }
+
+  const verifyPasscodeMatchesAny = (plain: string): boolean => {
+    if (serverConfig.adminPasscode) {
+      const a = Buffer.from(plain);
+      const b = Buffer.from(serverConfig.adminPasscode);
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true;
+    }
+    return state.adminUsers.some((a) => a.passcodeHash && verifyPasscode(plain, a.passcodeHash));
+  };
+
+  if (userId) {
+    const matchedAdmin = state.adminUsers.find(
+      (a) => a.id === userId || a.telegramId === userId
+    );
+    const appUser = state.users.find((u) => u.id === userId || u.telegramId === userId);
+    const resolvedAppRole = appUser ? resolveUserAdminRole(state, appUser) : null;
+    const isEnvOwner = serverConfig.adminTelegramIds.includes(userId);
+
+    if (!matchedAdmin && !resolvedAppRole && !isEnvOwner) {
+      res.status(403).json({ error: `User ID (${userId}) admin ro'yxatidan topilmadi` });
+      return;
+    }
+
+    const passcodeValid = matchedAdmin?.passcodeHash
+      ? verifyPasscode(passcode, matchedAdmin.passcodeHash) || verifyPasscodeMatchesAny(passcode)
+      : verifyPasscodeMatchesAny(passcode);
+
+    if (!passcodeValid) {
+      res.status(401).json({ error: "Parol noto'g'ri" });
+      return;
+    }
+
+    const role: AdminRole = matchedAdmin?.role || resolvedAppRole || 'owner';
+    const adminId = matchedAdmin?.id || `adm-uid-${userId}`;
+    const adminName = matchedAdmin?.name || appUser?.name || 'Admin';
+    const token = signJwt(
+      { sub: adminId, kind: 'admin', role, name: adminName },
+      serverConfig.jwtSecret,
+      60 * 60 * 12
+    );
+    res.json({
+      token,
+      admin: { id: adminId, name: adminName, role, telegramId: userId },
+    });
+    return;
+  }
+
+  if (serverConfig.adminPasscode) {
+    const a = Buffer.from(passcode);
+    const b = Buffer.from(serverConfig.adminPasscode);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      const token = signJwt(
+        { sub: 'adm-env-owner', kind: 'admin', role: 'owner', name: 'Bosh Admin' },
+        serverConfig.jwtSecret,
+        60 * 60 * 12
+      );
+      res.json({ token, admin: { id: 'adm-env-owner', name: 'Bosh Admin', role: 'owner' } });
+      return;
+    }
+  }
+
+  const matched = state.adminUsers.find(
+    (a) => a.passcodeHash && verifyPasscode(passcode, a.passcodeHash)
+  );
+  if (!matched) {
+    res.status(401).json({ error: "Parol noto'g'ri" });
+    return;
+  }
+
+  const token = signJwt(
+    { sub: matched.id, kind: 'admin', role: matched.role, name: matched.name },
+    serverConfig.jwtSecret,
+    60 * 60 * 12
+  );
+  res.json({
+    token,
+    admin: { id: matched.id, name: matched.name, role: matched.role, telegramId: matched.telegramId },
+  });
+});
+
+// 1. Dashboard Overview
+adminRouter.get('/analytics/overview', requireAdminAuth(), (req, res) => {
+  const days = Math.min(30, Math.max(7, Number(req.query.days || 14)));
+  const state = db.getState();
+  const now = Date.now();
+  const oneDay = 86400_000;
+
+  const activeUsers1d = state.users.filter(
+    (u) => !u.isBanned && now - new Date(u.lastActiveAt).getTime() <= oneDay
+  ).length;
+  const activeUsers7d = state.users.filter(
+    (u) => !u.isBanned && now - new Date(u.lastActiveAt).getTime() <= 7 * oneDay
+  ).length;
+  const activeUsers30d = state.users.filter(
+    (u) => !u.isBanned && now - new Date(u.lastActiveAt).getTime() <= 30 * oneDay
+  ).length;
+
+  const totalAnswers = state.users.reduce((s, u) => s + u.totalAnswers, 0);
+  const totalCorrect = state.users.reduce((s, u) => s + u.correctAnswers, 0);
+  const avgAccuracy = calculateAccuracy(totalCorrect, totalAnswers);
+
+  // Retention approximations based on active cohorts
+  const totalNonBanned = Math.max(1, state.users.filter((u) => !u.isBanned).length);
+  const d1Retention = Math.min(100, Math.round((activeUsers1d / totalNonBanned) * 100));
+  const d7Retention = Math.min(100, Math.round((activeUsers7d / totalNonBanned) * 100));
+  const d30Retention = Math.min(100, Math.round((activeUsers30d / totalNonBanned) * 100));
+
+  const series: Array<{ date: string; plays: number; xp: number; activeUsers: number }> = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(now - i * oneDay);
+    const key = d.toISOString().slice(0, 10);
+    const dayResults = state.gameResults.filter((r) => r.createdAt.slice(0, 10) === key);
+    const dayXp = dayResults.reduce((s, r) => s + r.xpEarned, 0);
+    const uniquePlayers = new Set(dayResults.map((r) => r.userId)).size;
+    series.push({
+      date: key.slice(5),
+      plays: dayResults.length,
+      xp: dayXp,
+      activeUsers: uniquePlayers || (i === 0 ? activeUsers1d : Math.max(1, Math.round(activeUsers7d * 0.6))),
+    });
+  }
+
+  res.json({
+    kpis: {
+      totalUsers: state.users.length,
+      dau: activeUsers1d,
+      wau: activeUsers7d,
+      mau: activeUsers30d,
+      d1Retention,
+      d7Retention,
+      d30Retention,
+      totalGames: state.users.reduce((s, u) => s + u.gamesPlayed, 0),
+      avgAccuracy,
+      ttsRequestsMonth: state.ttsUsage.requestsCount,
+      ttsCacheHits: state.ttsUsage.cacheHits,
+      onlineNow: realtimeHub.getOnlineCount(),
+    },
+    series,
+    recentActivity: state.gameResults.slice(0, 12),
+  });
+});
+
+// 2. Haftalik reyting
+adminRouter.get('/leaderboard', requireAdminAuth(), (req, res) => {
+  const state = db.getState();
+  const currentWeek = getTashkentWeekInfo().weekStartKey;
+  const weekKey = String(req.query.week || currentWeek);
+  const q = String(req.query.q || '').trim().toLowerCase();
+
+  const weeks = Array.from(
+    new Set([currentWeek, ...state.weeklyScores.map((w) => w.weekStartKey)])
+  ).sort((a, b) => b.localeCompare(a));
+
+  const lb = computeLeaderboardRanks(state.weeklyScores, state.users, weekKey, undefined, 200);
+  const filtered = q
+    ? lb.entries.filter((e) => e.name.toLowerCase().includes(q))
+    : lb.entries;
+
+  const enriched = filtered.map((e) => {
+    const row = state.weeklyScores.find((w) => w.weekStartKey === weekKey && w.userId === e.id);
+    const user = state.users.find((u) => u.id === e.id);
+    return {
+      ...e,
+      telegramId: user?.telegramId || '',
+      winnerMarked: Boolean(row?.winnerMarked),
+      prizeSent: Boolean(row?.prizeSent),
+    };
+  });
+
+  res.json({ weekStartKey: weekKey, weeks, entries: enriched });
+});
+
+adminRouter.get('/leaderboard/export.csv', requireAdminAuth(), (req, res) => {
+  const state = db.getState();
+  const weekKey = String(req.query.week || getTashkentWeekInfo().weekStartKey);
+  const lb = computeLeaderboardRanks(state.weeklyScores, state.users, weekKey, undefined, 500);
+
+  const header = ['Rank', 'UserId', 'Name', 'Level', 'WeeklyXP', 'TotalXP'].join(',');
+  const lines = lb.entries.map((e) =>
+    [
+      escapeCsvCell(e.rank ?? 0),
+      escapeCsvCell(e.id),
+      escapeCsvCell(e.name),
+      escapeCsvCell(e.level),
+      escapeCsvCell(e.weeklyXp),
+      escapeCsvCell(e.totalXp ?? e.weeklyXp),
+    ].join(',')
+  );
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="reyting-${weekKey}.csv"`);
+  res.send([header, ...lines].join('\n'));
+});
+
+adminRouter.post('/leaderboard/remove', requireAdminAuth(['owner', 'admin', 'moderator']), (req: AuthedRequest, res) => {
+  const schema = z.object({ userId: z.string(), weekStartKey: z.string() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Ma'lumot noto'g'ri" });
+    return;
+  }
+  const state = db.getState();
+  state.weeklyScores = state.weeklyScores.filter(
+    (w) => !(w.userId === parsed.data.userId && w.weekStartKey === parsed.data.weekStartKey)
+  );
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'LEADERBOARD_REMOVE',
+    'weeklyScore',
+    parsed.data.userId,
+    `${parsed.data.weekStartKey} reytingidan olib tashlandi`
+  );
+  db.save();
+
+  const lb = computeLeaderboardRanks(
+    state.weeklyScores,
+    state.users,
+    parsed.data.weekStartKey,
+    undefined,
+    50
+  );
+  realtimeHub.broadcast({ type: 'leaderboard:update', entries: lb.entries });
+  res.json({ ok: true });
+});
+
+adminRouter.post('/leaderboard/mark-winner', requireAdminAuth(['owner', 'admin']), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    userId: z.string(),
+    weekStartKey: z.string(),
+    sendMessage: z.boolean().default(true),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Ma'lumot noto'g'ri" });
+    return;
+  }
+
+  const state = db.getState();
+  const row = state.weeklyScores.find(
+    (w) => w.userId === parsed.data.userId && w.weekStartKey === parsed.data.weekStartKey
+  );
+  const user = state.users.find((u) => u.id === parsed.data.userId);
+  if (!row || !user) {
+    res.status(404).json({ error: 'Ishtirokchi topilmadi' });
+    return;
+  }
+
+  row.winnerMarked = true;
+  if (parsed.data.sendMessage) {
+    const dm = await botManager.sendDirectMessage(
+      user.telegramId,
+      `🏆 Tabriklaymiz, ${user.name}! Siz ${parsed.data.weekStartKey} haftalik LingoUZ reytingida g'olib bo'ldingiz! Sovg'angiz hisobingizga qo'shildi 💎`
+    );
+    if (dm.ok) {
+      row.prizeSent = true;
+      user.coins += 100;
+    }
+  }
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'MARK_WINNER',
+    'user',
+    user.id,
+    `${parsed.data.weekStartKey} g'olibi deb belgilandi (+100 tanga)`
+  );
+  db.save();
+  res.json({ ok: true, row });
+});
+
+// 3. Foydalanuvchilar
+adminRouter.get('/users', requireAdminAuth(), (req, res) => {
+  const state = db.getState();
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const level = String(req.query.level || 'all');
+  const status = String(req.query.status || 'all');
+  const sort = String(req.query.sort || 'xp_desc');
+  const page = Math.max(1, Number(req.query.page || 1));
+  const limit = Math.min(100, Math.max(5, Number(req.query.limit || 20)));
+
+  let list = [...state.users];
+  if (q) {
+    list = list.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        (u.username || '').toLowerCase().includes(q) ||
+        u.telegramId.includes(q)
+    );
+  }
+  if (level !== 'all') {
+    list = list.filter((u) => u.level === level);
+  }
+  if (status === 'banned') list = list.filter((u) => u.isBanned);
+  else if (status === 'active') list = list.filter((u) => !u.isBanned);
+
+  list.sort((a, b) => {
+    if (sort === 'streak_desc') return b.streak - a.streak;
+    if (sort === 'recent') return b.lastActiveAt.localeCompare(a.lastActiveAt);
+    if (sort === 'coins_desc') return b.coins - a.coins;
+    return b.xp - a.xp;
+  });
+
+  const total = list.length;
+  const items = list.slice((page - 1) * limit, page * limit).map((u) => ({
+    ...u,
+    adminRole: resolveUserAdminRole(state, u),
+  }));
+  res.json({ items, total, page, limit });
+});
+
+adminRouter.get('/users/:id', requireAdminAuth(), (req, res) => {
+  const state = db.getState();
+  const user = state.users.find((u) => u.id === req.params.id);
+  if (!user) {
+    res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
+    return;
+  }
+  const recentGames = state.gameResults.filter((r) => r.userId === user.id).slice(0, 20);
+  const referrals = state.referrals.filter((r) => r.referrerId === user.id);
+  const coursePassedCount = new Set(
+    state.courseTestAttempts
+      .filter((a) => a.userId === user.id && a.score >= 70)
+      .map((a) => `${a.courseId}:${a.lessonId}`)
+  ).size;
+  res.json({
+    user: { ...user, adminRole: resolveUserAdminRole(state, user) },
+    recentGames,
+    referrals,
+    coursePassedCount,
+  });
+});
+
+adminRouter.post('/users/:id/admin-role', requireAdminAuth(['owner']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    makeAdmin: z.boolean(),
+    role: z.enum(['admin', 'moderator']).default('admin'),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Rol ma'lumotlari noto'g'ri" });
+    return;
+  }
+
+  const state = db.getState();
+  const user = state.users.find((u) => u.id === req.params.id);
+  if (!user) {
+    res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
+    return;
+  }
+
+  const uid = user.telegramId || user.id;
+  if (parsed.data.makeAdmin) {
+    const existing = state.adminUsers.find(
+      (a) => a.telegramId === uid || a.telegramId === user.id
+    );
+    if (existing) {
+      existing.role = parsed.data.role;
+      existing.name = user.name;
+    } else {
+      state.adminUsers.push({
+        id: `adm-${Date.now()}`,
+        name: user.name,
+        telegramId: uid,
+        role: parsed.data.role,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    db.addAudit(
+      req.auth!.sub,
+      req.auth!.name || 'Owner',
+      'USER_ADMIN_GRANT',
+      'user',
+      user.id,
+      `ID ${uid} ga ${parsed.data.role} huquqi berildi`
+    );
+  } else {
+    state.adminUsers = state.adminUsers.filter(
+      (a) => a.telegramId !== uid && a.telegramId !== user.id
+    );
+    db.addAudit(
+      req.auth!.sub,
+      req.auth!.name || 'Owner',
+      'USER_ADMIN_REVOKE',
+      'user',
+      user.id,
+      `ID ${uid} dan admin huquqi olib tashlandi`
+    );
+  }
+
+  db.save();
+  res.json({ ok: true, adminRole: resolveUserAdminRole(state, user) });
+});
+
+adminRouter.post('/users/:id/adjust', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    xpDelta: z.number().int().min(-50000).max(50000).default(0),
+    coinsDelta: z.number().int().min(-50000).max(50000).default(0),
+    reason: z.string().trim().min(2).max(200),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Sabab va qiymatlarni to'g'ri kiriting" });
+    return;
+  }
+
+  const state = db.getState();
+  const user = state.users.find((u) => u.id === req.params.id);
+  if (!user) {
+    res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
+    return;
+  }
+
+  user.xp = Math.max(0, user.xp + parsed.data.xpDelta);
+  user.level = calculateLevel(user.xp).level;
+  user.coins = Math.max(0, user.coins + parsed.data.coinsDelta);
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'USER_ADJUST',
+    'user',
+    user.id,
+    `XP ${parsed.data.xpDelta >= 0 ? '+' : ''}${parsed.data.xpDelta}, Tanga ${parsed.data.coinsDelta >= 0 ? '+' : ''}${parsed.data.coinsDelta} · Sabab: ${parsed.data.reason}`
+  );
+  db.save();
+  res.json({ user });
+});
+
+adminRouter.post('/users/:id/ban', requireAdminAuth(['owner', 'admin', 'moderator']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    banned: z.boolean(),
+    reason: z.string().max(200).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Ma'lumot noto'g'ri" });
+    return;
+  }
+
+  const state = db.getState();
+  const user = state.users.find((u) => u.id === req.params.id);
+  if (!user) {
+    res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
+    return;
+  }
+  user.isBanned = parsed.data.banned;
+  user.banReason = parsed.data.reason || '';
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    parsed.data.banned ? 'USER_BAN' : 'USER_UNBAN',
+    'user',
+    user.id,
+    parsed.data.reason || (parsed.data.banned ? 'Bloklandi' : 'Blokdan chiqarildi')
+  );
+  db.save();
+  res.json({ user });
+});
+
+adminRouter.post('/users/:id/reset', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const state = db.getState();
+  const user = state.users.find((u) => u.id === req.params.id);
+  if (!user) {
+    res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
+    return;
+  }
+  user.xp = 0;
+  user.level = 'A1';
+  user.streak = 0;
+  user.gamesPlayed = 0;
+  user.gamesWon = 0;
+  user.correctAnswers = 0;
+  user.totalAnswers = 0;
+  user.wordsMastered = 0;
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'USER_RESET',
+    'user',
+    user.id,
+    'Progress noldan tiklandi'
+  );
+  db.save();
+  res.json({ user });
+});
+
+adminRouter.post('/users/:id/dm', requireAdminAuth(['owner', 'admin']), async (req: AuthedRequest, res) => {
+  const schema = z.object({ text: z.string().trim().min(2).max(1000) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Xabar matnini kiriting' });
+    return;
+  }
+  const user = db.getState().users.find((u) => u.id === req.params.id);
+  if (!user) {
+    res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
+    return;
+  }
+  const out = await botManager.sendDirectMessage(user.telegramId, parsed.data.text);
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'USER_DM',
+    'user',
+    user.id,
+    `Shaxsiy xabar yuborildi (${out.ok ? 'muvaffaqiyatli' : 'xato'})`
+  );
+  res.json(out);
+});
+
+// 4. O'yinlar analitikasi
+adminRouter.get('/analytics/games', requireAdminAuth(), (_req, res) => {
+  const state = db.getState();
+  const gameIds = [
+    'memory-match',
+    'speed-quiz',
+    'listening-dictation',
+    'word-scramble',
+    'sentence-builder',
+    'pronunciation-coach',
+    'true-false-blitz',
+  ] as const;
+
+  const titles: Record<string, string> = {
+    'memory-match': "Juftini toping",
+    'speed-quiz': 'Tezkor viktorina',
+    'listening-dictation': 'Tinglab yozing',
+    'word-scramble': "So'z jumboq",
+    'sentence-builder': 'Gap tuzish',
+    'pronunciation-coach': 'Talaffuz murabbiyi',
+    'true-false-blitz': "To'g'ri / Noto'g'ri",
+  };
+
+  const games = gameIds.map((id) => {
+    const runs = state.gameResults.filter((r) => r.gameId === id);
+    const played = runs.length;
+    const wins = runs.filter((r) => r.won).length;
+    const avgScore = played ? Math.round(runs.reduce((s, r) => s + r.score, 0) / played) : 0;
+    const avgDuration = played ? Math.round(runs.reduce((s, r) => s + r.durationSec, 0) / played) : 0;
+    const diffDist = {
+      easy: runs.filter((r) => r.difficulty === 'easy').length,
+      medium: runs.filter((r) => r.difficulty === 'medium').length,
+      hard: runs.filter((r) => r.difficulty === 'hard').length,
+    };
+    return {
+      id,
+      title: titles[id],
+      played,
+      winRate: played ? Math.round((wins / played) * 100) : 0,
+      avgScore,
+      avgDuration,
+      diffDist,
+    };
+  });
+
+  const hardestWords = [...state.words]
+    .sort((a, b) => (b.wrongRatePct || 0) - (a.wrongRatePct || 0))
+    .slice(0, 8);
+
+  res.json({ games, hardestWords });
+});
+
+// 5. So'zlar va gaplar boshqaruvi
+adminRouter.get('/words', requireAdminAuth(), (req, res) => {
+  const state = db.getState();
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const level = String(req.query.level || 'all');
+  const status = String(req.query.status || 'all');
+  let items = state.words;
+  if (q) {
+    items = items.filter(
+      (w) =>
+        w.en.toLowerCase().includes(q) ||
+        w.uz.toLowerCase().includes(q) ||
+        w.category.toLowerCase().includes(q)
+    );
+  }
+  if (level !== 'all') items = items.filter((w) => w.level === level);
+  if (status !== 'all') items = items.filter((w) => w.status === status);
+  res.json({ words: items, sentences: state.sentences });
+});
+
+adminRouter.post('/words', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    en: z.string().trim().min(1).max(60),
+    uz: z.string().trim().min(1).max(80),
+    level: z.enum(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']),
+    category: z.string().trim().min(1).max(40),
+    ipa: z.string().trim().max(60).default('/.../'),
+    example: z.string().trim().max(240).default(''),
+    exampleUz: z.string().trim().max(240).default(''),
+    status: z.enum(['published', 'draft']).default('published'),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "So'z ma'lumotlari to'liq emas" });
+    return;
+  }
+  const word = {
+    id: `w-${Date.now()}`,
+    ...parsed.data,
+    wrongRatePct: 0,
+    createdAt: new Date().toISOString(),
+  };
+  db.getState().words.unshift(word);
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'WORD_CREATE', 'word', word.id, word.en);
+  db.save();
+  res.json({ word });
+});
+
+adminRouter.put('/words/:id', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const state = db.getState();
+  const word = state.words.find((w) => w.id === req.params.id);
+  if (!word) {
+    res.status(404).json({ error: "So'z topilmadi" });
+    return;
+  }
+  Object.assign(word, req.body);
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'WORD_UPDATE', 'word', word.id, word.en);
+  db.save();
+  res.json({ word });
+});
+
+adminRouter.delete('/words/:id', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const state = db.getState();
+  state.words = state.words.filter((w) => w.id !== req.params.id);
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'WORD_DELETE', 'word', req.params.id, "O'chirildi");
+  db.save();
+  res.json({ ok: true });
+});
+
+adminRouter.post('/words/import', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    items: z
+      .array(
+        z.object({
+          en: z.string().min(1),
+          uz: z.string().min(1),
+          level: z.enum(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']).default('A1'),
+          category: z.string().default('Umumiy'),
+          ipa: z.string().default(''),
+          example: z.string().default(''),
+          exampleUz: z.string().default(''),
+        })
+      )
+      .min(1)
+      .max(500),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Import JSON formati noto'g'ri" });
+    return;
+  }
+  const state = db.getState();
+  const created = parsed.data.items.map((item, idx) => ({
+    id: `w-imp-${Date.now()}-${idx}`,
+    ...item,
+    status: 'published' as const,
+    wrongRatePct: 0,
+    createdAt: new Date().toISOString(),
+  }));
+  state.words.unshift(...created);
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'WORD_IMPORT', 'word', 'bulk', `${created.length} ta so'z import qilindi`);
+  db.save();
+  res.json({ importedCount: created.length });
+});
+
+adminRouter.post('/sentences', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    en: z.string().min(2).max(260),
+    uz: z.string().min(2).max(260),
+    level: z.enum(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']),
+    category: z.string().default('Umumiy'),
+    status: z.enum(['published', 'draft']).default('published'),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Gap ma'lumotlari noto'g'ri" });
+    return;
+  }
+  const sentence = {
+    id: `sent-${Date.now()}`,
+    ...parsed.data,
+    createdAt: new Date().toISOString(),
+  };
+  db.getState().sentences.unshift(sentence);
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'SENTENCE_CREATE', 'sentence', sentence.id, sentence.en);
+  db.save();
+  res.json({ sentence });
+});
+
+adminRouter.delete('/sentences/:id', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const state = db.getState();
+  state.sentences = state.sentences.filter((s) => s.id !== req.params.id);
+  db.save();
+  res.json({ ok: true });
+});
+
+// 6. E'lonlar va xabarnoma
+adminRouter.get('/announcements', requireAdminAuth(), (_req, res) => {
+  res.json({ announcements: db.getState().announcements });
+});
+
+adminRouter.post('/announcements', requireAdminAuth(['owner', 'admin']), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    title: z.string().trim().min(2).max(120),
+    body: z.string().trim().min(2).max(1200),
+    segment: z.enum(['all', 'active7d', 'inactive', 'top50', 'winter']).default('all'),
+    sendNow: z.boolean().default(true),
+    scheduledFor: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "E'lon maydonlarini to'ldiring" });
+    return;
+  }
+
+  const state = db.getState();
+  const now = Date.now();
+  const sevenDays = 7 * 86400_000;
+  let targets = state.users.filter((u) => !u.isBanned);
+
+  if (parsed.data.segment === 'active7d') {
+    targets = targets.filter((u) => now - new Date(u.lastActiveAt).getTime() <= sevenDays);
+  } else if (parsed.data.segment === 'inactive') {
+    targets = targets.filter((u) => now - new Date(u.lastActiveAt).getTime() > sevenDays);
+  } else if (parsed.data.segment === 'top50') {
+    targets = [...targets].sort((a, b) => b.xp - a.xp).slice(0, 50);
+  }
+
+  let sentCount = 0;
+  let failedCount = 0;
+  if (parsed.data.sendNow) {
+    const report = await botManager.broadcastBatch(
+      targets.map((u) => u.telegramId),
+      `📢 ${parsed.data.title}\n\n${parsed.data.body}`
+    );
+    sentCount = report.sentCount;
+    failedCount = report.failedCount;
+    realtimeHub.broadcast({
+      type: 'announcement:new',
+      title: parsed.data.title,
+      body: parsed.data.body,
+    });
+  }
+
+  const announcement = {
+    id: `ann-${Date.now()}`,
+    title: parsed.data.title,
+    body: parsed.data.body,
+    segment: parsed.data.segment,
+    status: parsed.data.sendNow ? ('sent' as const) : ('scheduled' as const),
+    scheduledFor: parsed.data.scheduledFor,
+    sentCount,
+    failedCount,
+    createdAt: new Date().toISOString(),
+    sentAt: parsed.data.sendNow ? new Date().toISOString() : undefined,
+  };
+
+  state.announcements.unshift(announcement);
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'ANNOUNCEMENT_SEND',
+    'announcement',
+    announcement.id,
+    `${announcement.segment} segmentiga yuborildi (${sentCount} ta)`
+  );
+  db.save();
+  res.json({ announcement });
+});
+
+// 7. Ovoz sozlamalari (Kamronbek TTS + custom uploads)
+adminRouter.get('/tts/assets', requireAdminAuth(), (_req, res) => {
+  const state = db.getState();
+  res.json({
+    assets: state.soundAssets,
+    usage: state.ttsUsage,
+    errors: state.ttsErrors,
+    ttsConfigured: ttsService.isConfigured(),
+  });
+});
+
+adminRouter.put('/tts/assets/:key', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    text: z.string().trim().min(1).max(200).optional(),
+    enabled: z.boolean().optional(),
+    volume: z.number().min(0).max(1.5).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Ovoz sozlamalari noto'g'ri" });
+    return;
+  }
+
+  const state = db.getState();
+  const asset = state.soundAssets.find((a) => a.key === req.params.key);
+  if (!asset) {
+    res.status(404).json({ error: 'Hodisa topilmadi' });
+    return;
+  }
+  if (parsed.data.text !== undefined) asset.text = parsed.data.text;
+  if (parsed.data.enabled !== undefined) asset.enabled = parsed.data.enabled;
+  if (parsed.data.volume !== undefined) asset.volume = parsed.data.volume;
+  asset.updatedAt = new Date().toISOString();
+
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'TTS_ASSET_UPDATE',
+    'soundAsset',
+    asset.key,
+    `"${asset.text}" (${asset.enabled ? 'yoqilgan' : "o'chirilgan"})`
+  );
+  db.save();
+  realtimeHub.broadcast({ type: 'tts:assets', assets: state.soundAssets });
+  res.json({ asset });
+});
+
+adminRouter.post('/tts/assets/:key/regenerate', requireAdminAuth(['owner', 'admin']), async (req: AuthedRequest, res) => {
+  const state = db.getState();
+  const asset = state.soundAssets.find((a) => a.key === req.params.key);
+  if (!asset) {
+    res.status(404).json({ error: 'Hodisa topilmadi' });
+    return;
+  }
+
+  const result = await ttsService.getOrSynthesize({
+    text: asset.text,
+    voice: asset.voice || 'kamronbek',
+    eventKey: asset.key,
+  });
+
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'TTS_REGENERATE',
+    'soundAsset',
+    asset.key,
+    result ? 'TTS audio yangilandi' : 'TTS API kaliti kiritilmagan (Web Audio fallback faol)'
+  );
+
+  res.json({
+    ok: true,
+    synthesized: Boolean(result),
+    asset,
+    usage: state.ttsUsage,
+  });
+});
+
+adminRouter.post('/tts/assets/:key/upload', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    fileName: z.string().min(3).max(120),
+    base64Data: z.string().min(10).max(2_200_000),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Fayl hajmi juda katta yoki format noto‘g‘ri' });
+    return;
+  }
+
+  const state = db.getState();
+  const asset = state.soundAssets.find((a) => a.key === req.params.key);
+  if (!asset) {
+    res.status(404).json({ error: 'Hodisa topilmadi' });
+    return;
+  }
+
+  const cleanBase64 = parsed.data.base64Data.replace(/^data:audio\/[a-zA-Z0-9+.-]+;base64,/, '');
+  const buffer = Buffer.from(cleanBase64, 'base64');
+  if (buffer.length > 1_500_000) {
+    res.status(400).json({ error: 'Maksimal audio hajmi 1.5 MB' });
+    return;
+  }
+
+  const ext = parsed.data.fileName.toLowerCase().endsWith('.wav') ? '.wav' : '.mp3';
+  const url = ttsService.saveCustomAudio(asset.key, ext, buffer);
+  if (!url) {
+    res.status(500).json({ error: 'Faylni saqlashda xatolik' });
+    return;
+  }
+
+  asset.customAudioUrl = url;
+  asset.updatedAt = new Date().toISOString();
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'TTS_UPLOAD', 'soundAsset', asset.key, parsed.data.fileName);
+  db.save();
+  realtimeHub.broadcast({ type: 'tts:assets', assets: state.soundAssets });
+  res.json({ asset });
+});
+
+// 8. Topshiriqlar va tadbirlar
+adminRouter.get('/challenges-events', requireAdminAuth(), (_req, res) => {
+  const state = db.getState();
+  res.json({
+    challenges: state.challenges,
+    events: state.events,
+    achievements: state.achievements,
+    settings: state.settings,
+  });
+});
+
+adminRouter.put('/challenges/:id', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const state = db.getState();
+  const ch = state.challenges.find((c) => c.id === req.params.id);
+  if (!ch) {
+    res.status(404).json({ error: 'Topshiriq topilmadi' });
+    return;
+  }
+  if (typeof req.body.title === 'string') ch.title = req.body.title;
+  if (typeof req.body.target === 'number') ch.target = Math.max(1, req.body.target);
+  if (typeof req.body.xpReward === 'number') ch.xpReward = Math.max(5, req.body.xpReward);
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'CHALLENGE_UPDATE', 'challenge', ch.id, ch.title);
+  db.save();
+  res.json({ challenge: ch });
+});
+
+adminRouter.put('/events/:id', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const state = db.getState();
+  const evt = state.events.find((e) => e.id === req.params.id);
+  if (!evt) {
+    res.status(404).json({ error: 'Tadbir topilmadi' });
+    return;
+  }
+  if (typeof req.body.active === 'boolean') {
+    evt.active = req.body.active;
+    state.settings.eventMultiplier = evt.active ? evt.xpMultiplier : 1;
+  }
+  if (typeof req.body.xpMultiplier === 'number') {
+    evt.xpMultiplier = Math.max(1, Math.min(5, req.body.xpMultiplier));
+    if (evt.active) state.settings.eventMultiplier = evt.xpMultiplier;
+  }
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'EVENT_UPDATE', 'event', evt.id, `${evt.name} (${evt.active ? 'faol' : "o'chiq"})`);
+  db.save();
+  res.json({ event: evt, settings: state.settings });
+});
+
+// 9. Sozlamalar, Adminlar RBAC va Audit log
+adminRouter.get('/settings', requireAdminAuth(), (_req, res) => {
+  const state = db.getState();
+  res.json({
+    settings: state.settings,
+    admins: state.adminUsers.map((a) => ({
+      id: a.id,
+      name: a.name,
+      telegramId: a.telegramId,
+      role: a.role,
+      createdAt: a.createdAt,
+    })),
+    auditLogs: state.auditLogs.slice(0, 80),
+  });
+});
+
+adminRouter.put('/settings', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    winterModeOverride: z.boolean().nullable().optional(),
+    winterBonusPct: z.number().int().min(0).max(100).optional(),
+    eventMultiplier: z.number().min(1).max(5).optional(),
+    dailyBonusMultiplier: z.number().min(1).max(5).optional(),
+    maintenanceMode: z.boolean().optional(),
+    snowParticlesDefault: z.enum(['low', 'medium', 'high']).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Sozlamalar formati noto'g'ri" });
+    return;
+  }
+
+  const state = db.getState();
+  Object.assign(state.settings, parsed.data);
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'SETTINGS_UPDATE',
+    'settings',
+    'global',
+    JSON.stringify(parsed.data)
+  );
+  db.save();
+  res.json({ settings: state.settings });
+});
+
+adminRouter.post('/admins', requireAdminAuth(['owner']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    name: z.string().trim().min(2).max(40),
+    role: z.enum(['owner', 'admin', 'moderator']),
+    telegramId: z.string().trim().max(30).optional(),
+    passcode: z.string().min(8).max(72).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Admin ma'lumotlarini to'g'ri kiriting" });
+    return;
+  }
+
+  const newAdmin = {
+    id: `adm-${Date.now()}`,
+    name: parsed.data.name,
+    role: parsed.data.role,
+    telegramId: parsed.data.telegramId || undefined,
+    passcodeHash: parsed.data.passcode ? hashPasscode(parsed.data.passcode) : undefined,
+    createdAt: new Date().toISOString(),
+  };
+
+  db.getState().adminUsers.push(newAdmin);
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Owner', 'ADMIN_ADD', 'admin', newAdmin.id, `${newAdmin.name} (${newAdmin.role})`);
+  db.save();
+  res.json({
+    admin: {
+      id: newAdmin.id,
+      name: newAdmin.name,
+      role: newAdmin.role,
+      telegramId: newAdmin.telegramId,
+      createdAt: newAdmin.createdAt,
+    },
+  });
+});
+
+adminRouter.delete('/admins/:id', requireAdminAuth(['owner']), (req: AuthedRequest, res) => {
+  const state = db.getState();
+  if (req.params.id === req.auth!.sub) {
+    res.status(400).json({ error: "O'zingizni o'chira olmaysiz" });
+    return;
+  }
+  state.adminUsers = state.adminUsers.filter((a) => a.id !== req.params.id);
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Owner', 'ADMIN_REMOVE', 'admin', req.params.id, "Admin o'chirildi");
+  db.save();
+  res.json({ ok: true });
+});
+
+adminRouter.get('/bot/status', requireAdminAuth(['owner', 'admin']), (_req, res) => {
+  res.json(botManager.getStatus());
+});
+
+adminRouter.post('/bot/test', requireAdminAuth(['owner', 'admin']), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    targetUserId: z.string().trim().min(1).max(40),
+    text: z.string().trim().min(2).max(500).default('LingoUZ bot sinov xabari ✅'),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Ma'lumot noto'g'ri" });
+    return;
+  }
+  const result = await botManager.sendDirectMessage(parsed.data.targetUserId, parsed.data.text);
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'BOT_TEST_DM',
+    'bot',
+    parsed.data.targetUserId,
+    result.ok ? 'Sinov xabari yuborildi' : `Xato: ${result.error}`
+  );
+  res.json(result);
+});
+
+export default adminRouter;

@@ -1,0 +1,159 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String         @id @default(cuid())
+  telegramId       String         @unique
+  username         String?
+  name             String
+  avatar           String?
+  xp               Int            @default(0)
+  level            String         @default("A1")
+  streak           Int            @default(0)
+  bestStreak       Int            @default(0)
+  coins            Int            @default(50)
+  dailyGoalMinutes Int            @default(20)
+  lastPlayDate     String?
+  isBanned         Boolean        @default(false)
+  banReason        String?
+  createdAt        DateTime       @default(now())
+  lastActiveAt     DateTime       @default(now())
+  gameResults      GameResult[]
+  wordProgress     WordProgress[]
+  weeklyScores     WeeklyScore[]
+  referralsSent    Referral[]     @relation("Referrer")
+  referralReceived Referral?      @relation("Referred")
+}
+
+model AdminUser {
+  id           String     @id @default(cuid())
+  name         String
+  telegramId   String?    @unique
+  role         String     @default("moderator")
+  passcodeHash String?
+  createdAt    DateTime   @default(now())
+  auditLogs    AuditLog[]
+}
+
+model GameResult {
+  id             String   @id @default(cuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  gameId         String
+  difficulty     String
+  score          Int
+  xpEarned       Int
+  winterBonusXp  Int      @default(0)
+  coinsEarned    Int
+  correctCount   Int
+  totalCount     Int
+  accuracy       Int
+  durationSec    Int
+  won            Boolean
+  idempotencyKey String?  @unique
+  createdAt      DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([gameId, createdAt])
+}
+
+model Word {
+  id         String         @id @default(cuid())
+  en         String
+  uz         String
+  level      String
+  category   String
+  ipa        String?
+  example    String?
+  exampleUz  String?
+  status     String         @default("published")
+  createdAt  DateTime       @default(now())
+  progress   WordProgress[]
+}
+
+model WordProgress {
+  id           String   @id @default(cuid())
+  userId       String
+  wordId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  word         Word     @relation(fields: [wordId], references: [id], onDelete: Cascade)
+  correctCount Int      @default(0)
+  wrongCount   Int      @default(0)
+  lastSeen     DateTime @default(now())
+
+  @@unique([userId, wordId])
+}
+
+model WeeklyScore {
+  id           String   @id @default(cuid())
+  weekStartKey String
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  xp           Int      @default(0)
+  prevRank     Int?
+  winnerMarked Boolean  @default(false)
+  prizeSent    Boolean  @default(false)
+  updatedAt    DateTime @updatedAt
+
+  @@unique([weekStartKey, userId])
+  @@index([weekStartKey, xp(sort: Desc)])
+}
+
+model Referral {
+  id           String   @id @default(cuid())
+  referrerId   String
+  referredId   String   @unique
+  referrer     User     @relation("Referrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  referred     User     @relation("Referred", fields: [referredId], references: [id], onDelete: Cascade)
+  coinsAwarded Int      @default(50)
+  createdAt    DateTime @default(now())
+}
+
+model SoundAsset {
+  key            String   @id
+  label          String
+  text           String
+  voice          String   @default("kamronbek")
+  enabled        Boolean  @default(true)
+  volume         Float    @default(1.0)
+  audioUrl       String?
+  customAudioUrl String?
+  updatedAt      DateTime @updatedAt
+}
+
+model Announcement {
+  id           String    @id @default(cuid())
+  title        String
+  body         String
+  segment      String    @default("all")
+  status       String    @default("sent")
+  sentCount    Int       @default(0)
+  failedCount  Int       @default(0)
+  scheduledFor DateTime?
+  sentAt       DateTime?
+  createdAt    DateTime  @default(now())
+}
+
+model AuditLog {
+  id         String     @id @default(cuid())
+  actorId    String?
+  actor      AdminUser? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorName  String
+  action     String
+  targetType String
+  targetId   String
+  detail     String
+  createdAt  DateTime   @default(now())
+}
+
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
