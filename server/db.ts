@@ -256,32 +256,7 @@ function createSeedState(): DbState {
   const weekKey = getTashkentWeekInfo(now).weekStartKey;
   const monthKey = today.slice(0, 7);
 
-  const seedUsers: DbUser[] = [
-    {
-      id: 'user-guest',
-      telegramId: '100001',
-      username: 'talaba',
-      name: 'Talaba',
-      avatar: '/avatars/avatar-aziz.jpg',
-      xp: 0,
-      level: 'A1',
-      streak: 0,
-      bestStreak: 0,
-      lastPlayDate: today,
-      coins: 0,
-      dailyGoalMinutes: 20,
-      todayMinutes: 0,
-      gamesPlayed: 0,
-      gamesWon: 0,
-      correctAnswers: 0,
-      totalAnswers: 0,
-      wordsMastered: 0,
-      lessonsCompleted: 0,
-      isBanned: false,
-      createdAt: now.toISOString(),
-      lastActiveAt: now.toISOString(),
-    },
-  ];
+  const seedUsers: DbUser[] = [];
 
   const weeklyScores: DbWeeklyScore[] = seedUsers.map((u) => ({
     weekStartKey: weekKey,
@@ -440,15 +415,9 @@ class LocalDb {
         if (!this.state.gameImages || typeof this.state.gameImages !== 'object') {
           this.state.gameImages = {};
         }
-        const portraits = [
-          '/avatars/avatar-aziz.jpg',
-          '/avatars/avatar-madina.jpg',
-          '/avatars/avatar-jasur.jpg',
-          '/avatars/avatar-sevara.jpg',
-        ];
-        this.state.users.forEach((u, idx) => {
-          if (!u.avatar || u.avatar.includes('dicebear.com') || u.avatar.startsWith('/src/assets/')) {
-            u.avatar = portraits[idx % portraits.length];
+        this.state.users.forEach((u) => {
+          if (u.avatar && (u.avatar.includes('dicebear.com') || u.avatar.startsWith('/src/assets/'))) {
+            u.avatar = '';
           }
         });
       } catch {

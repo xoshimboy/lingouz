@@ -695,9 +695,9 @@ export const useLingoStore = create<LingoState>()(
     }),
     {
       name: 'lingo-store',
-      version: 2,
+      version: 3,
       migrate: (persisted, version) => {
-        if (version < 2) {
+        if (version < 3) {
           return {} as LingoState;
         }
         return persisted as LingoState;

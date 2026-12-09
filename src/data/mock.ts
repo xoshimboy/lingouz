@@ -26,8 +26,8 @@ export const PRESET_AVATARS = [
 ] as const;
 
 export const INITIAL_USER: UserProfile = {
-  name: 'Talaba',
-  avatar: AVATAR_AZIZ,
+  name: 'Mehmon',
+  avatar: '',
   xp: 0,
   level: 'A1',
   streak: 0,
@@ -111,7 +111,7 @@ export const INITIAL_WEEKLY_ACTIVITY: WeeklyDay[] = [
 ];
 
 export const INITIAL_LEADERBOARD: LeaderboardEntry[] = [
-  { id: 'u-self', name: 'Talaba', avatar: AVATAR_AZIZ, weeklyXp: 0, level: 'A1', isUser: true },
+  { id: 'u-self', name: 'Mehmon', avatar: '', weeklyXp: 0, level: 'A1', isUser: true },
 ];
 
 export const INITIAL_LESSONS: LessonItem[] = [

@@ -7,8 +7,6 @@ interface AvatarProps {
   className?: string;
 }
 
-const DEFAULT_PORTRAIT = '/avatars/avatar-aziz.jpg';
-
 export const Avatar: React.FC<AvatarProps> = ({
   src,
   name,
@@ -18,9 +16,7 @@ export const Avatar: React.FC<AvatarProps> = ({
   const [failed, setFailed] = useState(false);
 
   const normalizedSrc =
-    src && !src.includes('dicebear.com') && !src.startsWith('/src/assets/')
-      ? src
-      : DEFAULT_PORTRAIT;
+    src && !src.includes('dicebear.com') && !src.startsWith('/src/assets/') ? src : '';
 
   useEffect(() => {
     setFailed(false);

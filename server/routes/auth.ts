@@ -4,7 +4,13 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { serverConfig } from '../config.ts';
-import { computeLeaderboardRanks, db, resolveUserAdminRole, type DbUser } from '../db.ts';
+import {
+  computeLeaderboardRanks,
+  db,
+  resolveUserAdminRole,
+  type DbState,
+  type DbUser,
+} from '../db.ts';
 import {
   createRateLimiter,
   detectImageFile,
@@ -15,6 +21,7 @@ import {
   verifyTelegramInitData,
 } from '../security.ts';
 import { botManager } from '../services/bot.ts';
+import { resolveTelegramAvatar } from '../services/telegramProfilePhoto.ts';
 import { calculateLevel } from '../../src/lib/logic.ts';
 import { getTashkentWeekInfo } from '../../src/lib/winter.ts';
 import { requireUserAuth, type AuthedRequest } from './middleware.ts';
@@ -22,20 +29,15 @@ import { requireUserAuth, type AuthedRequest } from './middleware.ts';
 const authRouter = Router();
 const emailAuthLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, maxRequests: 30 });
 
+const DEV_GUEST_ID = 'user-guest';
+const DEV_GUEST_TELEGRAM_ID = 'dev-guest';
+
 const PRESET_PORTRAITS = [
   '/avatars/avatar-aziz.jpg',
   '/avatars/avatar-madina.jpg',
   '/avatars/avatar-jasur.jpg',
   '/avatars/avatar-sevara.jpg',
 ];
-
-function pickPortraitForSeed(seed: string): string {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  }
-  return PRESET_PORTRAITS[hash % PRESET_PORTRAITS.length];
-}
 
 const AuthSchema = z.object({
   initData: z.string().optional(),
@@ -111,7 +113,46 @@ function buildAuthPayloadResponse(user: DbUser, weekKey: string) {
   };
 }
 
-authRouter.post('/telegram', (req, res) => {
+function createNewUser(
+  state: DbState,
+  profile: Pick<DbUser, 'id' | 'telegramId' | 'name' | 'avatar' | 'username' | 'email' | 'passwordHash'>,
+  weekKey: string
+): DbUser {
+  const nowIso = new Date().toISOString();
+  const user: DbUser = {
+    ...profile,
+    xp: 0,
+    level: 'A1',
+    streak: 0,
+    bestStreak: 0,
+    lastPlayDate: nowIso.slice(0, 10),
+    coins: 0,
+    dailyGoalMinutes: 20,
+    todayMinutes: 0,
+    gamesPlayed: 0,
+    gamesWon: 0,
+    correctAnswers: 0,
+    totalAnswers: 0,
+    wordsMastered: 0,
+    lessonsCompleted: 0,
+    isBanned: false,
+    createdAt: nowIso,
+    lastActiveAt: nowIso,
+  };
+  state.users.push(user);
+  state.weeklyScores.push({
+    weekStartKey: weekKey,
+    userId: user.id,
+    xp: 0,
+    prevRank: null,
+    winnerMarked: false,
+    prizeSent: false,
+    updatedAt: nowIso,
+  });
+  return user;
+}
+
+authRouter.post('/telegram', async (req, res) => {
   const parsed = AuthSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "So'rov ma'lumotlari noto'g'ri" });
@@ -135,58 +176,44 @@ authRouter.post('/telegram', (req, res) => {
       resolvedRef = verified.startParam.slice(4);
     }
 
-    user = state.users.find((u) => u.telegramId === tgId);
+    const telegramAvatar = await resolveTelegramAvatar({
+      photoUrl: verified.user.photo_url,
+      telegramUserId: tgId,
+      botToken: botManager.getActiveToken(),
+    });
     const fullName = [verified.user.first_name, verified.user.last_name]
       .filter(Boolean)
       .join(' ')
       .trim();
 
+    user = state.users.find((u) => u.telegramId === tgId);
     if (!user) {
-      const today = new Date().toISOString().slice(0, 10);
-      user = {
-        id: `tg-${tgId}`,
-        telegramId: tgId,
-        username: verified.user.username,
-        name: fullName || verified.user.username || 'Talaba',
-        avatar: verified.user.photo_url || pickPortraitForSeed(tgId),
-        xp: 0,
-        level: 'A1',
-        streak: 0,
-        bestStreak: 0,
-        lastPlayDate: today,
-        coins: 0,
-        dailyGoalMinutes: 20,
-        todayMinutes: 0,
-        gamesPlayed: 0,
-        gamesWon: 0,
-        correctAnswers: 0,
-        totalAnswers: 0,
-        wordsMastered: 0,
-        lessonsCompleted: 0,
-        isBanned: false,
-        createdAt: new Date().toISOString(),
-        lastActiveAt: new Date().toISOString(),
-      };
-      state.users.push(user);
-      state.weeklyScores.push({
-        weekStartKey: weekKey,
-        userId: user.id,
-        xp: 0,
-        prevRank: null,
-        winnerMarked: false,
-        prizeSent: false,
-        updatedAt: new Date().toISOString(),
-      });
+      user = createNewUser(
+        state,
+        {
+          id: `tg-${tgId}`,
+          telegramId: tgId,
+          username: verified.user.username,
+          name: fullName || verified.user.username || 'Talaba',
+          avatar: telegramAvatar ?? '',
+        },
+        weekKey
+      );
     } else {
       user.name = fullName || user.name;
-      if (verified.user.photo_url) user.avatar = verified.user.photo_url;
+      if (telegramAvatar) user.avatar = telegramAvatar;
       user.lastActiveAt = new Date().toISOString();
     }
   } else if (devGuest && (!botManager.getActiveToken() || serverConfig.nodeEnv !== 'production')) {
-    user = state.users.find((u) => u.id === 'user-guest') || state.users.find((u) => u.id === 'user-azizbek') || state.users[0];
-    if (user) {
-      user.lastActiveAt = new Date().toISOString();
+    user = state.users.find((u) => u.id === DEV_GUEST_ID);
+    if (!user) {
+      user = createNewUser(
+        state,
+        { id: DEV_GUEST_ID, telegramId: DEV_GUEST_TELEGRAM_ID, name: 'Mehmon', avatar: '' },
+        weekKey
+      );
     }
+    user.lastActiveAt = new Date().toISOString();
   } else {
     res.status(401).json({ error: 'Telegram Mini App orqali kiring' });
     return;
@@ -250,46 +277,18 @@ authRouter.post('/email/register', emailAuthLimiter, (req, res) => {
   }
 
   const weekKey = getTashkentWeekInfo().weekStartKey;
-  const today = new Date().toISOString().slice(0, 10);
-  const nowIso = new Date().toISOString();
-  const numericUserId = String(crypto.randomInt(10000000, 99999999));
-
-  const newUser: DbUser = {
-    id: `usr-${crypto.randomBytes(6).toString('hex')}`,
-    telegramId: numericUserId,
-    email: normalizedEmail,
-    passwordHash: hashPasscode(parsed.data.password),
-    name: parsed.data.name,
-    avatar: pickPortraitForSeed(normalizedEmail),
-    xp: 0,
-    level: 'A1',
-    streak: 0,
-    bestStreak: 0,
-    lastPlayDate: today,
-    coins: 0,
-    dailyGoalMinutes: 20,
-    todayMinutes: 0,
-    gamesPlayed: 0,
-    gamesWon: 0,
-    correctAnswers: 0,
-    totalAnswers: 0,
-    wordsMastered: 0,
-    lessonsCompleted: 0,
-    isBanned: false,
-    createdAt: nowIso,
-    lastActiveAt: nowIso,
-  };
-
-  state.users.push(newUser);
-  state.weeklyScores.push({
-    weekStartKey: weekKey,
-    userId: newUser.id,
-    xp: 0,
-    prevRank: null,
-    winnerMarked: false,
-    prizeSent: false,
-    updatedAt: nowIso,
-  });
+  const newUser = createNewUser(
+    state,
+    {
+      id: `usr-${crypto.randomBytes(6).toString('hex')}`,
+      telegramId: String(crypto.randomInt(10000000, 99999999)),
+      email: normalizedEmail,
+      passwordHash: hashPasscode(parsed.data.password),
+      name: parsed.data.name,
+      avatar: '',
+    },
+    weekKey
+  );
 
   db.save();
   res.json(buildAuthPayloadResponse(newUser, weekKey));
