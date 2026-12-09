@@ -112,7 +112,7 @@ export default function App() {
     let active = true;
     void fetchSoundConfig();
     void fetchGameImages();
-    void authenticateMiniApp(tg.initData, tg.referralCode).then((jwt) => {
+    void authenticateMiniApp(tg.initData, tg.referralCode, tg.telegramUser).then((jwt) => {
       if (active && jwt) {
         void soundManager.preloadCommonVoices();
       }
@@ -137,9 +137,7 @@ export default function App() {
   }, [isAdminRoute, token]);
 
   const navigateToAdmin = () => {
-    const uid = user.telegramId || user.id || '';
-    const nextUrl = uid ? `/admin?uid=${encodeURIComponent(uid)}` : '/admin';
-    window.history.pushState({}, '', nextUrl);
+    window.history.pushState({}, '', '/admin');
     setIsAdminRoute(true);
   };
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Volume2,
   VolumeX,
@@ -49,6 +49,9 @@ export const ProfileSettingsSheet: React.FC<ProfileSettingsSheetProps> = ({
   const resetStats = useLingoStore((s) => s.resetStats);
 
   const [nameInput, setNameInput] = useState(user.name);
+  useEffect(() => {
+    setNameInput(user.name);
+  }, [user.name, open]);
   const [confirmReset, setConfirmReset] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
   const [copiedUid, setCopiedUid] = useState(false);
@@ -59,8 +62,18 @@ export const ProfileSettingsSheet: React.FC<ProfileSettingsSheetProps> = ({
 
   const handleSaveName = (e: React.FormEvent) => {
     e.preventDefault();
-    if (nameInput.trim()) {
-      updateUserName(nameInput.trim());
+    const nextName = nameInput.trim();
+    if (!nextName) return;
+    updateUserName(nextName);
+    if (token) {
+      void fetch('/api/auth/profile', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ name: nextName }),
+      }).catch(() => {});
     }
   };
 
@@ -140,7 +153,7 @@ export const ProfileSettingsSheet: React.FC<ProfileSettingsSheetProps> = ({
   const referralLink =
     typeof window !== 'undefined'
       ? `${window.location.origin}/?start=${referralCode}`
-      : `https://t.me/lingouz_bot?start=${referralCode}`;
+      : `/?start=${referralCode}`;
 
   const handleCopyReferral = () => {
     navigator.clipboard?.writeText(referralLink).catch(() => {});

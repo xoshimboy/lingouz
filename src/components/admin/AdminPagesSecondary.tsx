@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   BookOpen,
-  Bot,
   ImagePlus,
   Megaphone,
   Music,
@@ -11,8 +10,8 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Snowflake,
-  Terminal,
   Trash2,
   Upload,
   Volume2,
@@ -368,7 +367,7 @@ export const AdminAnnouncementsPage: React.FC<Props> = ({ token }) => {
           <Megaphone className="w-5 h-5 text-[#C8F53A]" />
           <span>E‘lonlar va ommaviy xabarnoma</span>
         </h2>
-        <p className="text-xs text-[#9CA3AF]">Telegram bot orqali 25 xabar/soniya tezlikda xavfsiz yuborish</p>
+        <p className="text-xs text-[#9CA3AF]">Mini App ichidagi foydalanuvchilarga jonli e‘lon yuborish</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -1107,48 +1106,12 @@ export const AdminMusicPage: React.FC<Props> = ({ token }) => {
   );
 };
 
-/* ---------------- SAFE TELEGRAM PREVIEW RENDERER ---------------- */
-function renderTelegramPreviewLine(line: string, lineIdx: number) {
-  const parts = line.split(/(<b>.*?<\/b>|<code>.*?<\/code>)/g);
-  return (
-    <div key={lineIdx} className="min-h-[1em]">
-      {parts.map((part, idx) => {
-        if (part.startsWith('<b>') && part.endsWith('</b>')) {
-          return (
-            <strong key={idx} className="font-extrabold text-white">
-              {part.slice(3, -4)}
-            </strong>
-          );
-        }
-        if (part.startsWith('<code>') && part.endsWith('</code>')) {
-          return (
-            <code key={idx} className="px-1.5 py-0.5 rounded bg-white/10 text-[#C8F53A] font-mono-nums">
-              {part.slice(6, -7)}
-            </code>
-          );
-        }
-        return <React.Fragment key={idx}>{part}</React.Fragment>;
-      })}
-    </div>
-  );
-}
-
-/* ---------------- PAGE 10: SOZLAMALAR, BOT VA AUDIT ---------------- */
+/* ---------------- PAGE 10: SOZLAMALAR VA AUDIT ---------------- */
 export const AdminSettingsPage: React.FC<Props> = ({ token, adminRole }) => {
   const qc = useQueryClient();
   const [newAdmName, setNewAdmName] = useState('');
-  const [newAdmUserId, setNewAdmUserId] = useState('');
   const [newAdmRole, setNewAdmRole] = useState<'admin' | 'moderator'>('admin');
   const [newAdmPass, setNewAdmPass] = useState('');
-  const [botTokenInput, setBotTokenInput] = useState('');
-  const [botNotice, setBotNotice] = useState('');
-  const [testUid, setTestUid] = useState('100001');
-  const [testMsg, setTestMsg] = useState('');
-  const [simResult, setSimResult] = useState<{
-    command: string;
-    html: string;
-    buttons: Array<{ label: string; type: string; target: string }>;
-  } | null>(null);
 
   const { data } = useQuery({
     queryKey: ['admin-settings'],
@@ -1159,25 +1122,9 @@ export const AdminSettingsPage: React.FC<Props> = ({ token, adminRole }) => {
           dailyBonusMultiplier: number;
           winterBonusPct: number;
         };
-        admins: Array<{ id: string; name: string; role: string; telegramId?: string; createdAt: string }>;
+        admins: Array<{ id: string; name: string; role: string; createdAt: string }>;
         auditLogs: Array<{ id: string; actorName: string; action: string; detail: string; createdAt: string }>;
       }>('/api/admin/settings', token),
-  });
-
-  const botStatusQuery = useQuery({
-    queryKey: ['admin-bot-status'],
-    queryFn: () =>
-      adminFetch<{
-        configured: boolean;
-        source: 'env' | 'runtime' | 'none';
-        maskedToken: string;
-        pollingActive: boolean;
-        username: string | null;
-        adminTelegramIdsCount: number;
-        appUrl: string;
-        lastError: string | null;
-        commands: string[];
-      }>('/api/admin/bot/status', token),
   });
 
   const updateMut = useMutation({
@@ -1196,77 +1143,21 @@ export const AdminSettingsPage: React.FC<Props> = ({ token, adminRole }) => {
         body: JSON.stringify({
           name: newAdmName,
           role: newAdmRole,
-          telegramId: newAdmUserId.trim() || undefined,
-          passcode: newAdmPass.length >= 8 ? newAdmPass : undefined,
+          passcode: newAdmPass,
         }),
       }),
     onSuccess: () => {
       setNewAdmName('');
-      setNewAdmUserId('');
       setNewAdmPass('');
       void qc.invalidateQueries({ queryKey: ['admin-settings'] });
     },
   });
 
-  const connectBotMut = useMutation({
-    mutationFn: (payload: { action: 'connect' | 'disconnect'; token?: string }) =>
-      adminFetch<{ ok: boolean; username?: string | null }>('/api/admin/bot/token', token, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }),
-    onSuccess: (res, vars) => {
-      setBotTokenInput('');
-      setBotNotice(
-        vars.action === 'disconnect'
-          ? 'Bot token uzildi'
-          : `Bot jonli ishga tushdi: @${res.username || 'lingouz_bot'} ✅`
-      );
-      void qc.invalidateQueries({ queryKey: ['admin-bot-status'] });
-      void qc.invalidateQueries({ queryKey: ['admin-settings'] });
-    },
-    onError: (err) => {
-      setBotNotice(err instanceof Error ? err.message : 'Botni ulashda xatolik');
-    },
-  });
-
-  const simulateMut = useMutation({
-    mutationFn: (command: string) =>
-      adminFetch<{
-        command: string;
-        html: string;
-        buttons: Array<{ label: string; type: string; target: string }>;
-      }>('/api/admin/bot/simulate', token, {
-        method: 'POST',
-        body: JSON.stringify({ command, userId: testUid.trim() || '100001' }),
-      }),
-    onSuccess: (res) => setSimResult(res),
-  });
-
-  const botTestMut = useMutation({
-    mutationFn: () =>
-      adminFetch<{ ok: boolean; simulated?: boolean; error?: string }>('/api/admin/bot/test', token, {
-        method: 'POST',
-        body: JSON.stringify({ targetUserId: testUid.trim(), text: 'LingoUZ Bot tekshiruv xabari ✅' }),
-      }),
-    onSuccess: (res) => {
-      setTestMsg(
-        res.simulated
-          ? 'Bot simulyator rejimida muvaffaqiyatli tekshirildi ✅'
-          : res.ok
-          ? 'Bot xabari Telegram orqali yuborildi ✅'
-          : `Xato: ${res.error || 'yuborilmadi'}`
-      );
-      void qc.invalidateQueries({ queryKey: ['admin-settings'] });
-    },
-  });
-
-  const botStatus = botStatusQuery.data;
-
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-extrabold text-white">Tizim sozlamalari, Bot va Audit log</h2>
-        <p className="text-xs text-[#9CA3AF]">Texnik rejim, Telegram botni jonli yoqish/sinash, User ID adminlar (RBAC) va jurnal</p>
+        <h2 className="text-xl font-extrabold text-white">Tizim sozlamalari va Audit log</h2>
+        <p className="text-xs text-[#9CA3AF]">Texnik rejim, Telegram Mini App holati, admin parollari va amallar jurnali</p>
       </div>
 
       <div className="bg-[#1E2029] border border-white/[0.06] rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
@@ -1285,145 +1176,30 @@ export const AdminSettingsPage: React.FC<Props> = ({ token, adminRole }) => {
         </button>
       </div>
 
-      {/* Telegram Bot Management & Interactive Simulator */}
-      <div className="bg-[#1E2029] border border-white/[0.06] rounded-2xl p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-[#38BDF8]/15 text-[#38BDF8] flex items-center justify-center">
-              <Bot className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-sm font-bold text-white">Telegram Bot boshqaruvi va Jonli Sinov</div>
-              <div className="text-xs text-[#9CA3AF] mt-0.5">
-                {botStatus?.configured
-                  ? `Jonli ulangan: @${botStatus.username || 'bot'} (${botStatus.maskedToken}) · ${botStatus.pollingActive ? 'Polling faol' : 'Webhook tayyor'}`
-                  : 'BotFather tokenini kiritib jonli ulang yoki pastdagi buyruqlarni hoziroq sinab ko‘ring'}
-              </div>
+      <div className="bg-[#1E2029] border border-white/[0.06] rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#C8F53A]/15 text-[#C8F53A] flex items-center justify-center">
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-sm font-bold text-white">Telegram Mini App integratsiyasi</div>
+            <div className="text-xs text-[#9CA3AF]">
+              Bot token talab qilinmaydi — foydalanuvchi Telegram ismi va profil rasmi bilan avtomatik kiradi
             </div>
           </div>
-          <span
-            className={`px-3 py-1 rounded-full text-xs font-bold ${
-              botStatus?.configured
-                ? 'bg-emerald-500/20 text-emerald-300'
-                : 'bg-sky-500/20 text-sky-300'
-            }`}
-          >
-            {botStatus?.configured ? 'Bot jonli ✅' : 'Demo Simulyator faol'}
-          </span>
         </div>
-
-        {adminRole === 'owner' && (
-          <div className="bg-[#14151C] p-3.5 rounded-xl border border-white/[0.05] space-y-2.5">
-            <div className="text-xs font-bold text-white">BotFather Token ulash (faqat serverda xavfsiz saqlanadi)</div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="password"
-                value={botTokenInput}
-                onChange={(e) => setBotTokenInput(e.target.value)}
-                placeholder="123456789:AAH..."
-                className="flex-1 min-w-[220px] min-h-[40px] px-3 rounded-xl bg-[#1E2029] border border-white/10 text-xs text-white font-mono-nums"
-              />
-              <button
-                type="button"
-                disabled={!botTokenInput.trim() || connectBotMut.isPending}
-                onClick={() => connectBotMut.mutate({ action: 'connect', token: botTokenInput.trim() })}
-                className="min-h-[40px] px-4 rounded-xl bg-[#C8F53A] text-[#14151C] text-xs font-extrabold disabled:opacity-40 cursor-pointer"
-              >
-                {connectBotMut.isPending ? 'Ulanmoqda...' : 'Botni yoqish'}
-              </button>
-              {botStatus?.configured && botStatus.source === 'runtime' && (
-                <button
-                  type="button"
-                  onClick={() => connectBotMut.mutate({ action: 'disconnect' })}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-rose-500/15 text-rose-300 text-xs font-bold cursor-pointer"
-                >
-                  Uzish
-                </button>
-              )}
-            </div>
-            {botNotice && <div className="text-xs font-semibold text-[#C8F53A]">{botNotice}</div>}
-          </div>
-        )}
-
-        {/* Interactive command simulator */}
-        <div className="space-y-2.5">
-          <div className="text-xs font-bold text-[#9CA3AF] flex items-center gap-1.5">
-            <Terminal className="w-3.5 h-3.5 text-[#C8F53A]" />
-            <span>Bot buyruqlarini sinab ko‘rish (bosing):</span>
-          </div>
-          <div className="flex flex-wrap gap-1.5 text-[11px] font-mono-nums">
-            {(botStatus?.commands || ['/start', '/kurslar', '/top', '/statistika', '/kunlik', '/id', '/admin', '/yordam']).map(
-              (cmd) => (
-                <button
-                  key={cmd}
-                  type="button"
-                  onClick={() => simulateMut.mutate(cmd)}
-                  className={`px-3 py-1.5 rounded-xl border transition cursor-pointer ${
-                    simResult?.command === cmd
-                      ? 'bg-[#C8F53A] text-[#14151C] border-[#C8F53A] font-extrabold'
-                      : 'bg-[#14151C] border-white/10 text-white/85 hover:border-[#C8F53A]/50'
-                  }`}
-                >
-                  {cmd}
-                </button>
-              )
-            )}
-          </div>
-
-          {simResult && (
-            <div className="bg-[#14151C] rounded-2xl p-4 border border-[#38BDF8]/25 space-y-3">
-              <div className="flex items-center justify-between text-[11px] text-[#38BDF8] font-bold">
-                <span>Bot javobi ({simResult.command})</span>
-                <span className="font-mono-nums text-[#9CA3AF]">ID: {testUid || '100001'}</span>
-              </div>
-              <div className="text-xs text-white/90 leading-relaxed space-y-0.5">
-                {simResult.html.split('\n').map((line, i) => renderTelegramPreviewLine(line, i))}
-              </div>
-              {simResult.buttons.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {simResult.buttons.map((b, i) => (
-                    <span
-                      key={i}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#2A2B35] border border-white/10 text-[11px] font-semibold text-white"
-                    >
-                      {b.label}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/[0.06]">
-          <input
-            value={testUid}
-            onChange={(e) => setTestUid(e.target.value)}
-            placeholder="Telegram User ID"
-            className="min-h-[38px] px-3 rounded-xl bg-[#14151C] border border-white/10 text-xs text-white font-mono-nums"
-          />
-          <button
-            type="button"
-            disabled={!testUid.trim() || botTestMut.isPending}
-            onClick={() => botTestMut.mutate()}
-            className="min-h-[38px] px-4 rounded-xl bg-[#C8F53A] text-[#14151C] text-xs font-extrabold cursor-pointer disabled:opacity-40"
-          >
-            {botTestMut.isPending ? 'Yuborilmoqda...' : 'Sinov xabarini yuborish'}
-          </button>
-          {testMsg && <span className="text-xs text-[#C8F53A] font-semibold">{testMsg}</span>}
-        </div>
+        <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300">
+          Mini App tayyor ✅
+        </span>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="bg-[#1E2029] border border-white/[0.06] rounded-2xl p-5 space-y-3">
-          <div className="text-sm font-bold text-white">Adminlar (RBAC & User ID)</div>
+          <div className="text-sm font-bold text-white">Adminlar (parol bilan kirish)</div>
           {(data?.admins || []).map((a) => (
             <div key={a.id} className="bg-[#14151C] px-3.5 py-2.5 rounded-xl border border-white/[0.04] flex items-center justify-between text-xs">
               <div>
                 <span className="font-bold text-white">{a.name}</span>
-                {a.telegramId && (
-                  <span className="text-[#9CA3AF] font-mono-nums ml-2">ID: {a.telegramId}</span>
-                )}
               </div>
               <span className="px-2.5 py-0.5 rounded-full bg-[#2A2B35] text-[#C8F53A] font-bold">{a.role}</span>
             </div>
@@ -1431,19 +1207,13 @@ export const AdminSettingsPage: React.FC<Props> = ({ token, adminRole }) => {
 
           {adminRole === 'owner' && (
             <div className="pt-3 border-t border-white/[0.06] space-y-2">
-              <div className="text-xs font-bold text-[#9CA3AF]">User ID yoki parol bilan yangi admin qo‘shish</div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="text-xs font-bold text-[#9CA3AF]">Parol bilan yangi admin qo‘shish</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   value={newAdmName}
                   onChange={(e) => setNewAdmName(e.target.value)}
                   placeholder="Ismi"
                   className="px-2.5 py-2 rounded-lg bg-[#14151C] border border-white/10 text-xs text-white"
-                />
-                <input
-                  value={newAdmUserId}
-                  onChange={(e) => setNewAdmUserId(e.target.value)}
-                  placeholder="User ID (masalan: 100001)"
-                  className="px-2.5 py-2 rounded-lg bg-[#14151C] border border-white/10 text-xs text-white font-mono-nums"
                 />
                 <select
                   aria-label="Rol"
@@ -1458,13 +1228,13 @@ export const AdminSettingsPage: React.FC<Props> = ({ token, adminRole }) => {
                   type="password"
                   value={newAdmPass}
                   onChange={(e) => setNewAdmPass(e.target.value)}
-                  placeholder="Parol (ixtiyoriy, 8+)"
+                  placeholder="Parol (8+ belgi)"
                   className="px-2.5 py-2 rounded-lg bg-[#14151C] border border-white/10 text-xs text-white"
                 />
               </div>
               <button
                 type="button"
-                disabled={!newAdmName.trim() || (!newAdmUserId.trim() && newAdmPass.length < 8)}
+                disabled={!newAdmName.trim() || newAdmPass.length < 8}
                 onClick={() => addAdminMut.mutate()}
                 className="px-4 py-2 rounded-xl bg-[#C8F53A] text-[#14151C] text-xs font-extrabold disabled:opacity-40 cursor-pointer"
               >

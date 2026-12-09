@@ -552,20 +552,9 @@ export function computeLeaderboardRanks(
 }
 
 export function resolveUserAdminRole(
-  state: DbState,
-  user: Pick<DbUser, 'id' | 'telegramId'>
+  _state: DbState,
+  _user: Pick<DbUser, 'id' | 'telegramId'>
 ): AdminRole | null {
-  if (
-    (user.telegramId && serverConfig.adminTelegramIds.includes(user.telegramId)) ||
-    serverConfig.adminTelegramIds.includes(user.id)
-  ) {
-    return 'owner';
-  }
-  const matched = state.adminUsers.find(
-    (a) =>
-      (a.telegramId && (a.telegramId === user.telegramId || a.telegramId === user.id)) ||
-      a.id === user.id
-  );
-  return matched ? matched.role : null;
+  return null;
 }
 

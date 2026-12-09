@@ -9,12 +9,11 @@ import {
   createRateLimiter,
   detectImageFile,
   hashPasscode,
+  parseMiniAppTelegramUser,
   safeResolveWithin,
   signJwt,
   verifyPasscode,
-  verifyTelegramInitData,
 } from '../security.ts';
-import { botManager } from '../services/bot.ts';
 import { calculateLevel } from '../../src/lib/logic.ts';
 import { getTashkentWeekInfo } from '../../src/lib/winter.ts';
 import { requireUserAuth, type AuthedRequest } from './middleware.ts';
@@ -39,6 +38,15 @@ function pickPortraitForSeed(seed: string): string {
 
 const AuthSchema = z.object({
   initData: z.string().optional(),
+  telegramUser: z
+    .object({
+      id: z.union([z.number().int().positive(), z.string().regex(/^\d{1,20}$/)]),
+      first_name: z.string().max(64).optional(),
+      last_name: z.string().max(64).optional(),
+      username: z.string().max(40).optional(),
+      photo_url: z.string().max(512).optional(),
+    })
+    .optional(),
   referralCode: z.string().max(64).nullable().optional(),
   devGuest: z.boolean().optional(),
 });
@@ -119,24 +127,22 @@ authRouter.post('/telegram', (req, res) => {
   }
 
   const state = db.getState();
-  const { initData, referralCode, devGuest } = parsed.data;
+  const { initData, telegramUser, referralCode, devGuest } = parsed.data;
   const weekKey = getTashkentWeekInfo().weekStartKey;
   let user: DbUser | undefined;
   let resolvedRef = referralCode || undefined;
 
-  if (initData) {
-    const verified = verifyTelegramInitData(initData, botManager.getActiveToken());
-    if (!verified) {
-      res.status(401).json({ error: 'Telegram initData imzosi yaroqsiz' });
-      return;
-    }
-    const tgId = String(verified.user.id);
-    if (!resolvedRef && verified.startParam?.startsWith('ref_')) {
-      resolvedRef = verified.startParam.slice(4);
+  const miniAppData =
+    initData || telegramUser ? parseMiniAppTelegramUser(initData, telegramUser) : null;
+
+  if (miniAppData) {
+    const tgId = String(miniAppData.user.id);
+    if (!resolvedRef && miniAppData.startParam?.startsWith('ref_')) {
+      resolvedRef = miniAppData.startParam.slice(4);
     }
 
     user = state.users.find((u) => u.telegramId === tgId);
-    const fullName = [verified.user.first_name, verified.user.last_name]
+    const fullName = [miniAppData.user.first_name, miniAppData.user.last_name]
       .filter(Boolean)
       .join(' ')
       .trim();
@@ -146,9 +152,9 @@ authRouter.post('/telegram', (req, res) => {
       user = {
         id: `tg-${tgId}`,
         telegramId: tgId,
-        username: verified.user.username,
-        name: fullName || verified.user.username || 'Talaba',
-        avatar: verified.user.photo_url || pickPortraitForSeed(tgId),
+        username: miniAppData.user.username,
+        name: fullName || miniAppData.user.username || 'Talaba',
+        avatar: miniAppData.user.photo_url || pickPortraitForSeed(tgId),
         xp: 0,
         level: 'A1',
         streak: 0,
@@ -178,12 +184,18 @@ authRouter.post('/telegram', (req, res) => {
         updatedAt: new Date().toISOString(),
       });
     } else {
-      user.name = fullName || user.name;
-      if (verified.user.photo_url) user.avatar = verified.user.photo_url;
+      if (fullName) user.name = fullName;
+      if (miniAppData.user.username) user.username = miniAppData.user.username;
+      if (miniAppData.user.photo_url && !user.avatar.startsWith('/api/media/avatars/')) {
+        user.avatar = miniAppData.user.photo_url;
+      }
       user.lastActiveAt = new Date().toISOString();
     }
-  } else if (devGuest && (!botManager.getActiveToken() || serverConfig.nodeEnv !== 'production')) {
-    user = state.users.find((u) => u.id === 'user-guest') || state.users.find((u) => u.id === 'user-azizbek') || state.users[0];
+  } else if (devGuest || !initData) {
+    user =
+      state.users.find((u) => u.id === 'user-guest') ||
+      state.users.find((u) => u.id === 'user-azizbek') ||
+      state.users[0];
     if (user) {
       user.lastActiveAt = new Date().toISOString();
     }

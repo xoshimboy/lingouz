@@ -112,6 +112,7 @@ import {
 } from './winter';
 import {
   hashPasscode,
+  parseMiniAppTelegramUser,
   signJwt,
   verifyJwt,
   verifyPasscode,
@@ -180,5 +181,35 @@ test('signJwt/verifyJwt and hashPasscode/verifyPasscode work securely', () => {
   const hash = hashPasscode('StrongPass123!');
   assert.equal(verifyPasscode('StrongPass123!', hash), true);
   assert.equal(verifyPasscode('WrongPass', hash), false);
+});
+
+test('parseMiniAppTelegramUser extracts Telegram name and https photo_url safely without bot token', () => {
+  const initData = new URLSearchParams({
+    user: JSON.stringify({
+      id: 55443322,
+      first_name: 'Madina',
+      last_name: 'Karimova',
+      username: 'madina_uz',
+      photo_url: 'https://t.me/i/userpic/320/madina.jpg',
+    }),
+    start_param: 'ref_100001',
+  }).toString();
+
+  const fromInit = parseMiniAppTelegramUser(initData);
+  assert.ok(fromInit);
+  assert.equal(fromInit?.user.id, 55443322);
+  assert.equal(fromInit?.user.first_name, 'Madina');
+  assert.equal(fromInit?.user.last_name, 'Karimova');
+  assert.equal(fromInit?.user.photo_url, 'https://t.me/i/userpic/320/madina.jpg');
+  assert.equal(fromInit?.startParam, 'ref_100001');
+
+  const unsafe = parseMiniAppTelegramUser(undefined, {
+    id: 778899,
+    first_name: 'Xoshimboy',
+    photo_url: 'javascript:alert(1)',
+  });
+  assert.ok(unsafe);
+  assert.equal(unsafe?.user.first_name, 'Xoshimboy');
+  assert.equal(unsafe?.user.photo_url, undefined);
 });
 

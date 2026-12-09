@@ -1,5 +1,6 @@
 import { soundManager } from './soundManager';
 import { useLingoStore } from '../store/useLingoStore';
+import type { TelegramMiniAppUser } from './telegram';
 import type { Difficulty, GameId, LeaderboardEntry, SoundAssetConfig } from '../types';
 
 export interface StartSessionResponse {
@@ -9,15 +10,16 @@ export interface StartSessionResponse {
 
 export async function authenticateMiniApp(
   initData: string,
-  referralCode: string | null
+  referralCode: string | null,
+  telegramUser: TelegramMiniAppUser | null = null
 ): Promise<string | null> {
   try {
     const res = await fetch('/api/auth/telegram', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(
-        initData
-          ? { initData, referralCode }
+        initData || telegramUser
+          ? { initData: initData || undefined, telegramUser: telegramUser || undefined, referralCode }
           : { devGuest: true, referralCode }
       ),
     });

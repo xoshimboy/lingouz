@@ -15,7 +15,6 @@ import gamesRouter from './server/routes/games.ts';
 import leaderboardRouter from './server/routes/leaderboard.ts';
 import musicRouter from './server/routes/music.ts';
 import ttsRouter from './server/routes/tts.ts';
-import { botManager } from './server/services/bot.ts';
 import { realtimeHub } from './server/ws.ts';
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
@@ -85,12 +84,6 @@ async function startServer() {
   app.use('/api/music', musicRouter);
   app.use('/api/admin', adminRouter);
 
-  app.post('/api/bot/webhook', (req, res) => {
-    botManager.handleWebhook(req, res);
-  });
-
-  // Initialize Telegram bot & WebSocket hub
-  botManager.init();
   realtimeHub.attach(httpServer);
 
   if (serverConfig.nodeEnv !== 'production') {
@@ -129,7 +122,6 @@ async function startServer() {
     logger.info(
       {
         port: serverConfig.port,
-        botConfigured: botManager.isConfigured(),
         ephemeralJwt: serverConfig.usingEphemeralJwt,
       },
       'LingoUZ server ishga tushdi'

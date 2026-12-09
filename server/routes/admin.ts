@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { serverConfig } from '../config.ts';
-import { computeLeaderboardRanks, db, resolveUserAdminRole, type AdminRole, type DbMusicTrack } from '../db.ts';
+import { computeLeaderboardRanks, db, type AdminRole, type DbMusicTrack } from '../db.ts';
 import {
   createRateLimiter,
   detectAudioFile,
@@ -12,11 +12,8 @@ import {
   hashPasscode,
   safeResolveWithin,
   signJwt,
-  verifyJwt,
   verifyPasscode,
-  verifyTelegramInitData,
 } from '../security.ts';
-import { botManager } from '../services/bot.ts';
 import { ttsService } from '../services/tts.ts';
 import { realtimeHub } from '../ws.ts';
 import { calculateAccuracy, calculateLevel } from '../../src/lib/logic.ts';
@@ -41,7 +38,6 @@ adminRouter.get('/status', (_req, res) => {
   const hasPasscodeAdmin = state.adminUsers.some((a) => Boolean(a.passcodeHash));
   res.json({
     needsBootstrap: !hasPasscodeAdmin && !serverConfig.adminPasscode,
-    hasBotToken: botManager.isConfigured(),
     ttsConfigured: ttsService.isConfigured(),
   });
 });
@@ -57,7 +53,6 @@ adminRouter.post('/bootstrap', loginLimiter, (req, res) => {
   const schema = z.object({
     name: z.string().trim().min(2).max(40).optional().default('Bosh Admin'),
     passcode: z.string().min(8).max(72),
-    telegramId: z.string().trim().max(40).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -65,11 +60,9 @@ adminRouter.post('/bootstrap', loginLimiter, (req, res) => {
     return;
   }
 
-  const cleanUserId = parsed.data.telegramId?.trim() || undefined;
   const owner = {
     id: `adm-${Date.now()}`,
     name: parsed.data.name || 'Bosh Admin',
-    telegramId: cleanUserId,
     role: 'owner' as const,
     passcodeHash: hashPasscode(parsed.data.passcode),
     createdAt: new Date().toISOString(),
@@ -81,7 +74,7 @@ adminRouter.post('/bootstrap', loginLimiter, (req, res) => {
     'ADMIN_BOOTSTRAP',
     'admin',
     owner.id,
-    cleanUserId ? `Birinchi Bosh admin yaratildi (ID: ${cleanUserId})` : 'Birinchi Bosh admin yaratildi'
+    'Birinchi Bosh admin yaratildi'
   );
   db.save();
 
@@ -92,153 +85,22 @@ adminRouter.post('/bootstrap', loginLimiter, (req, res) => {
   );
   res.json({
     token,
-    admin: { id: owner.id, name: owner.name, role: owner.role, telegramId: owner.telegramId },
+    admin: { id: owner.id, name: owner.name, role: owner.role },
   });
 });
 
 adminRouter.post('/login', loginLimiter, (req, res) => {
   const schema = z.object({
-    userId: z.string().trim().max(64).optional(),
-    userToken: z.string().max(2048).optional(),
-    passcode: z.string().min(1).max(72).optional(),
-    initData: z.string().optional(),
+    passcode: z.string().min(1).max(72),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: "Kirish ma'lumotlari noto'g'ri" });
+    res.status(400).json({ error: 'Admin parolini kiriting' });
     return;
   }
 
   const state = db.getState();
-  const { userId, userToken, passcode, initData } = parsed.data;
-
-  // 1. Verified App User Session + User ID Admin Verification
-  if (userToken) {
-    const verifiedUserJwt = verifyJwt(userToken, serverConfig.jwtSecret);
-    if (!verifiedUserJwt || verifiedUserJwt.kind !== 'user') {
-      res.status(401).json({ error: 'Foydalanuvchi sessiyasi yaroqsiz' });
-      return;
-    }
-    const appUser = state.users.find((u) => u.id === verifiedUserJwt.sub);
-    if (!appUser) {
-      res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
-      return;
-    }
-    if (userId && userId !== appUser.id && userId !== appUser.telegramId) {
-      res.status(403).json({ error: "User ID joriy hisobingizga mos kelmadi" });
-      return;
-    }
-
-    const role = resolveUserAdminRole(state, appUser);
-    if (!role) {
-      res.status(403).json({
-        error: `User ID (${appUser.telegramId}) admin ro'yxatiga kiritilmagan`,
-      });
-      return;
-    }
-
-    const matchedAdmin = state.adminUsers.find(
-      (a) => a.telegramId === appUser.telegramId || a.telegramId === appUser.id
-    );
-    const adminId = matchedAdmin?.id || `adm-uid-${appUser.telegramId}`;
-    const adminName = matchedAdmin?.name || appUser.name;
-    const token = signJwt(
-      { sub: adminId, kind: 'admin', role, name: adminName },
-      serverConfig.jwtSecret,
-      60 * 60 * 12
-    );
-    res.json({
-      token,
-      admin: { id: adminId, name: adminName, role, telegramId: appUser.telegramId },
-    });
-    return;
-  }
-
-  // 2. Telegram Mini App initData Admin verification
-  if (initData) {
-    const verified = verifyTelegramInitData(initData, serverConfig.botToken);
-    if (!verified) {
-      res.status(401).json({ error: 'Telegram imzosi yaroqsiz' });
-      return;
-    }
-    const tgId = String(verified.user.id);
-    const matchedAdmin = state.adminUsers.find((a) => a.telegramId === tgId);
-    const isEnvOwner = serverConfig.adminTelegramIds.includes(tgId);
-    if (!matchedAdmin && !isEnvOwner) {
-      res.status(403).json({ error: 'Bu Telegram hisobda admin huquqi yo‘q' });
-      return;
-    }
-
-    const admin = matchedAdmin || {
-      id: `adm-tg-${tgId}`,
-      name: verified.user.first_name || 'Telegram Admin',
-      role: 'owner' as AdminRole,
-      telegramId: tgId,
-    };
-
-    const token = signJwt(
-      { sub: admin.id, kind: 'admin', role: admin.role, name: admin.name },
-      serverConfig.jwtSecret,
-      60 * 60 * 12
-    );
-    res.json({
-      token,
-      admin: { id: admin.id, name: admin.name, role: admin.role, telegramId: tgId },
-    });
-    return;
-  }
-
-  // 3. Passcode verification (optionally bound to Admin User ID)
-  if (!passcode) {
-    res.status(400).json({ error: 'Parol yoki tasdiqlangan User ID sessiyasini kiriting' });
-    return;
-  }
-
-  const verifyPasscodeMatchesAny = (plain: string): boolean => {
-    if (serverConfig.adminPasscode) {
-      const a = Buffer.from(plain);
-      const b = Buffer.from(serverConfig.adminPasscode);
-      if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true;
-    }
-    return state.adminUsers.some((a) => a.passcodeHash && verifyPasscode(plain, a.passcodeHash));
-  };
-
-  if (userId) {
-    const matchedAdmin = state.adminUsers.find(
-      (a) => a.id === userId || a.telegramId === userId
-    );
-    const appUser = state.users.find((u) => u.id === userId || u.telegramId === userId);
-    const resolvedAppRole = appUser ? resolveUserAdminRole(state, appUser) : null;
-    const isEnvOwner = serverConfig.adminTelegramIds.includes(userId);
-
-    if (!matchedAdmin && !resolvedAppRole && !isEnvOwner) {
-      res.status(403).json({ error: `User ID (${userId}) admin ro'yxatidan topilmadi` });
-      return;
-    }
-
-    const passcodeValid = matchedAdmin?.passcodeHash
-      ? verifyPasscode(passcode, matchedAdmin.passcodeHash) || verifyPasscodeMatchesAny(passcode)
-      : verifyPasscodeMatchesAny(passcode);
-
-    if (!passcodeValid) {
-      res.status(401).json({ error: "Parol noto'g'ri" });
-      return;
-    }
-
-    const role: AdminRole = matchedAdmin?.role || resolvedAppRole || 'owner';
-    const adminId = matchedAdmin?.id || `adm-uid-${userId}`;
-    const adminName = matchedAdmin?.name || appUser?.name || 'Admin';
-    const token = signJwt(
-      { sub: adminId, kind: 'admin', role, name: adminName },
-      serverConfig.jwtSecret,
-      60 * 60 * 12
-    );
-    res.json({
-      token,
-      admin: { id: adminId, name: adminName, role, telegramId: userId },
-    });
-    return;
-  }
+  const { passcode } = parsed.data;
 
   if (serverConfig.adminPasscode) {
     const a = Buffer.from(passcode);
@@ -269,7 +131,7 @@ adminRouter.post('/login', loginLimiter, (req, res) => {
   );
   res.json({
     token,
-    admin: { id: matched.id, name: matched.name, role: matched.role, telegramId: matched.telegramId },
+    admin: { id: matched.id, name: matched.name, role: matched.role },
   });
 });
 
@@ -443,14 +305,8 @@ adminRouter.post('/leaderboard/mark-winner', requireAdminAuth(['owner', 'admin']
 
   row.winnerMarked = true;
   if (parsed.data.sendMessage) {
-    const dm = await botManager.sendDirectMessage(
-      user.telegramId,
-      `🏆 Tabriklaymiz, ${user.name}! Siz ${parsed.data.weekStartKey} haftalik LingoUZ reytingida g'olib bo'ldingiz! Sovg'angiz hisobingizga qo'shildi 💎`
-    );
-    if (dm.ok) {
-      row.prizeSent = true;
-      user.coins += 100;
-    }
+    row.prizeSent = true;
+    user.coins += 100;
   }
   db.addAudit(
     req.auth!.sub,
@@ -497,10 +353,7 @@ adminRouter.get('/users', requireAdminAuth(), (req, res) => {
   });
 
   const total = list.length;
-  const items = list.slice((page - 1) * limit, page * limit).map((u) => ({
-    ...u,
-    adminRole: resolveUserAdminRole(state, u),
-  }));
+  const items = list.slice((page - 1) * limit, page * limit);
   res.json({ items, total, page, limit });
 });
 
@@ -519,73 +372,14 @@ adminRouter.get('/users/:id', requireAdminAuth(), (req, res) => {
       .map((a) => `${a.courseId}:${a.lessonId}`)
   ).size;
   res.json({
-    user: { ...user, adminRole: resolveUserAdminRole(state, user) },
+    user,
     recentGames,
     referrals,
     coursePassedCount,
   });
 });
 
-adminRouter.post('/users/:id/admin-role', requireAdminAuth(['owner']), (req: AuthedRequest, res) => {
-  const schema = z.object({
-    makeAdmin: z.boolean(),
-    role: z.enum(['admin', 'moderator']).default('admin'),
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "Rol ma'lumotlari noto'g'ri" });
-    return;
-  }
 
-  const state = db.getState();
-  const user = state.users.find((u) => u.id === req.params.id);
-  if (!user) {
-    res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
-    return;
-  }
-
-  const uid = user.telegramId || user.id;
-  if (parsed.data.makeAdmin) {
-    const existing = state.adminUsers.find(
-      (a) => a.telegramId === uid || a.telegramId === user.id
-    );
-    if (existing) {
-      existing.role = parsed.data.role;
-      existing.name = user.name;
-    } else {
-      state.adminUsers.push({
-        id: `adm-${Date.now()}`,
-        name: user.name,
-        telegramId: uid,
-        role: parsed.data.role,
-        createdAt: new Date().toISOString(),
-      });
-    }
-    db.addAudit(
-      req.auth!.sub,
-      req.auth!.name || 'Owner',
-      'USER_ADMIN_GRANT',
-      'user',
-      user.id,
-      `ID ${uid} ga ${parsed.data.role} huquqi berildi`
-    );
-  } else {
-    state.adminUsers = state.adminUsers.filter(
-      (a) => a.telegramId !== uid && a.telegramId !== user.id
-    );
-    db.addAudit(
-      req.auth!.sub,
-      req.auth!.name || 'Owner',
-      'USER_ADMIN_REVOKE',
-      'user',
-      user.id,
-      `ID ${uid} dan admin huquqi olib tashlandi`
-    );
-  }
-
-  db.save();
-  res.json({ ok: true, adminRole: resolveUserAdminRole(state, user) });
-});
 
 adminRouter.post('/users/:id/adjust', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
   const schema = z.object({
@@ -679,29 +473,7 @@ adminRouter.post('/users/:id/reset', requireAdminAuth(['owner', 'admin']), (req:
   res.json({ user });
 });
 
-adminRouter.post('/users/:id/dm', requireAdminAuth(['owner', 'admin']), async (req: AuthedRequest, res) => {
-  const schema = z.object({ text: z.string().trim().min(2).max(1000) });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Xabar matnini kiriting' });
-    return;
-  }
-  const user = db.getState().users.find((u) => u.id === req.params.id);
-  if (!user) {
-    res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
-    return;
-  }
-  const out = await botManager.sendDirectMessage(user.telegramId, parsed.data.text);
-  db.addAudit(
-    req.auth!.sub,
-    req.auth!.name || 'Admin',
-    'USER_DM',
-    'user',
-    user.id,
-    `Shaxsiy xabar yuborildi (${out.ok ? 'muvaffaqiyatli' : 'xato'})`
-  );
-  res.json(out);
-});
+
 
 adminRouter.post('/users/:id/avatar', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
   const schema = z.object({
@@ -1001,14 +773,9 @@ adminRouter.post('/announcements', requireAdminAuth(['owner', 'admin']), async (
   }
 
   let sentCount = 0;
-  let failedCount = 0;
+  const failedCount = 0;
   if (parsed.data.sendNow) {
-    const report = await botManager.broadcastBatch(
-      targets.map((u) => u.telegramId),
-      `📢 ${parsed.data.title}\n\n${parsed.data.body}`
-    );
-    sentCount = report.sentCount;
-    failedCount = report.failedCount;
+    sentCount = targets.length;
     realtimeHub.broadcast({
       type: 'announcement:new',
       title: parsed.data.title,
@@ -1216,7 +983,6 @@ adminRouter.get('/settings', requireAdminAuth(), (_req, res) => {
     admins: state.adminUsers.map((a) => ({
       id: a.id,
       name: a.name,
-      telegramId: a.telegramId,
       role: a.role,
       createdAt: a.createdAt,
     })),
@@ -1257,12 +1023,11 @@ adminRouter.post('/admins', requireAdminAuth(['owner']), (req: AuthedRequest, re
   const schema = z.object({
     name: z.string().trim().min(2).max(40),
     role: z.enum(['owner', 'admin', 'moderator']),
-    telegramId: z.string().trim().max(30).optional(),
-    passcode: z.string().min(8).max(72).optional(),
+    passcode: z.string().min(8).max(72),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: "Admin ma'lumotlarini to'g'ri kiriting" });
+    res.status(400).json({ error: "Admin nomi va kamida 8 belgili parol kiriting" });
     return;
   }
 
@@ -1270,8 +1035,7 @@ adminRouter.post('/admins', requireAdminAuth(['owner']), (req: AuthedRequest, re
     id: `adm-${Date.now()}`,
     name: parsed.data.name,
     role: parsed.data.role,
-    telegramId: parsed.data.telegramId || undefined,
-    passcodeHash: parsed.data.passcode ? hashPasscode(parsed.data.passcode) : undefined,
+    passcodeHash: hashPasscode(parsed.data.passcode),
     createdAt: new Date().toISOString(),
   };
 
@@ -1283,7 +1047,6 @@ adminRouter.post('/admins', requireAdminAuth(['owner']), (req: AuthedRequest, re
       id: newAdmin.id,
       name: newAdmin.name,
       role: newAdmin.role,
-      telegramId: newAdmin.telegramId,
       createdAt: newAdmin.createdAt,
     },
   });
@@ -1406,91 +1169,6 @@ adminRouter.delete('/music/:id', requireAdminAuth(['owner', 'admin']), (req: Aut
   db.save();
   realtimeHub.broadcast({ type: 'music:tracks' });
   res.json({ ok: true });
-});
-
-// 11. Telegram Bot boshqaruvi va simulyator
-adminRouter.get('/bot/status', requireAdminAuth(['owner', 'admin']), (_req, res) => {
-  res.json(botManager.getStatus());
-});
-
-adminRouter.post('/bot/token', requireAdminAuth(['owner']), async (req: AuthedRequest, res) => {
-  const schema = z.object({
-    action: z.enum(['connect', 'disconnect']).default('connect'),
-    token: z.string().trim().max(200).optional(),
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "Bot sozlamasi noto'g'ri" });
-    return;
-  }
-
-  if (parsed.data.action === 'disconnect') {
-    await botManager.disconnectBot();
-    db.addAudit(req.auth!.sub, req.auth!.name || 'Owner', 'BOT_DISCONNECT', 'bot', 'runtime', 'Runtime bot token uzildi');
-    res.json({ ok: true, status: botManager.getStatus() });
-    return;
-  }
-
-  if (!parsed.data.token) {
-    res.status(400).json({ error: 'BotFather tokenini kiriting' });
-    return;
-  }
-
-  const out = await botManager.configureAndStart(parsed.data.token);
-  if (!out.ok) {
-    res.status(400).json({ error: out.error || "Botni ishga tushirib bo'lmadi" });
-    return;
-  }
-
-  db.addAudit(
-    req.auth!.sub,
-    req.auth!.name || 'Owner',
-    'BOT_CONNECT',
-    'bot',
-    out.username || 'telegram',
-    `Bot jonli ulandi (@${out.username || 'bot'})`
-  );
-  res.json({ ok: true, username: out.username, status: botManager.getStatus() });
-});
-
-adminRouter.post('/bot/simulate', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
-  const schema = z.object({
-    command: z.string().trim().min(1).max(60),
-    userId: z.string().trim().max(40).default('100001'),
-    name: z.string().trim().max(40).default('Talaba'),
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "Buyruq noto'g'ri" });
-    return;
-  }
-  const result = botManager.simulateCommand(parsed.data.command, {
-    id: parsed.data.userId,
-    name: parsed.data.name,
-  });
-  res.json(result);
-});
-
-adminRouter.post('/bot/test', requireAdminAuth(['owner', 'admin']), async (req: AuthedRequest, res) => {
-  const schema = z.object({
-    targetUserId: z.string().trim().min(1).max(40),
-    text: z.string().trim().min(2).max(500).default('LingoUZ bot sinov xabari ✅'),
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "Ma'lumot noto'g'ri" });
-    return;
-  }
-  const result = await botManager.sendDirectMessage(parsed.data.targetUserId, parsed.data.text);
-  db.addAudit(
-    req.auth!.sub,
-    req.auth!.name || 'Admin',
-    'BOT_TEST_DM',
-    'bot',
-    parsed.data.targetUserId,
-    result.ok ? 'Sinov xabari yuborildi' : `Xato: ${result.error}`
-  );
-  res.json(result);
 });
 
 // 11. O'yinlar rasmlari boshqaruvi

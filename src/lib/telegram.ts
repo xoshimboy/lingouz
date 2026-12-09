@@ -1,16 +1,18 @@
 import { useEffect } from 'react';
 
+export interface TelegramMiniAppUser {
+  id: number;
+  first_name: string;
+  last_name?: string;
+  username?: string;
+  photo_url?: string;
+  language_code?: string;
+}
+
 interface TelegramWebAppLike {
   initData?: string;
   initDataUnsafe?: {
-    user?: {
-      id: number;
-      first_name: string;
-      last_name?: string;
-      username?: string;
-      photo_url?: string;
-      language_code?: string;
-    };
+    user?: TelegramMiniAppUser;
     start_param?: string;
   };
   colorScheme?: 'dark' | 'light';
@@ -46,13 +48,41 @@ export function getTelegramWebApp(): TelegramWebAppLike | null {
 export function initTelegramMiniApp(): {
   isTelegram: boolean;
   initData: string;
+  telegramUser: TelegramMiniAppUser | null;
   referralCode: string | null;
 } {
   const tg = getTelegramWebApp();
   const params =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const hashParams =
+    typeof window !== 'undefined' && window.location.hash.startsWith('#')
+      ? new URLSearchParams(window.location.hash.slice(1))
+      : null;
+
+  const rawInitData = tg?.initData || hashParams?.get('tgWebAppData') || '';
+  let telegramUser: TelegramMiniAppUser | null = tg?.initDataUnsafe?.user || null;
+  let parsedStartParam: string | null = null;
+
+  if (rawInitData) {
+    try {
+      const initParams = new URLSearchParams(rawInitData);
+      parsedStartParam = initParams.get('start_param');
+      if (!telegramUser) {
+        const rawUser = initParams.get('user');
+        if (rawUser) {
+          const parsed = JSON.parse(rawUser) as TelegramMiniAppUser;
+          if (parsed && typeof parsed.id === 'number') {
+            telegramUser = parsed;
+          }
+        }
+      }
+    } catch {
+      // ignore malformed initData
+    }
+  }
+
   const urlRef = params?.get('startapp') || params?.get('start') || null;
-  const startParam = tg?.initDataUnsafe?.start_param || urlRef || null;
+  const startParam = tg?.initDataUnsafe?.start_param || parsedStartParam || urlRef || null;
   const referralCode =
     startParam && startParam.startsWith('ref_') ? startParam.slice(4) : null;
 
@@ -78,8 +108,9 @@ export function initTelegramMiniApp(): {
   }
 
   return {
-    isTelegram: Boolean(tg && tg.initData),
-    initData: tg?.initData || '',
+    isTelegram: Boolean(rawInitData || telegramUser),
+    initData: rawInitData,
+    telegramUser,
     referralCode,
   };
 }

@@ -21,7 +21,6 @@ import {
   ImagePlus,
   RefreshCw,
   Search,
-  Send,
   ShieldAlert,
   Trash2,
   Users,
@@ -361,7 +360,6 @@ export const AdminUsersPage: React.FC<Props> = ({ token, adminRole }) => {
   const [xpDelta, setXpDelta] = useState('50');
   const [coinsDelta, setCoinsDelta] = useState('25');
   const [reason, setReason] = useState('');
-  const [dmText, setDmText] = useState('');
   const [feedback, setFeedback] = useState('');
 
   const { data } = useQuery({
@@ -455,34 +453,6 @@ export const AdminUsersPage: React.FC<Props> = ({ token, adminRole }) => {
     },
   });
 
-  const adminRoleMut = useMutation({
-    mutationFn: (makeAdmin: boolean) =>
-      adminFetch(`/api/admin/users/${selectedUserId}/admin-role`, token, {
-        method: 'POST',
-        body: JSON.stringify({ makeAdmin, role: 'admin' }),
-      }),
-    onSuccess: (_, makeAdmin) => {
-      setFeedback(
-        makeAdmin
-          ? 'User ID bo‘yicha Admin huquqi berildi ✅'
-          : 'Admin huquqi olib tashlandi ✅'
-      );
-      refreshAll();
-    },
-  });
-
-  const dmMut = useMutation({
-    mutationFn: () =>
-      adminFetch(`/api/admin/users/${selectedUserId}/dm`, token, {
-        method: 'POST',
-        body: JSON.stringify({ text: dmText }),
-      }),
-    onSuccess: () => {
-      setDmText('');
-      setFeedback('Xabar bot orqali yuborildi ✅');
-    },
-  });
-
   const avatarMut = useMutation({
     mutationFn: (payload: { avatarUrl?: string; base64Data?: string }) =>
       adminFetch(`/api/admin/users/${selectedUserId}/avatar`, token, {
@@ -511,7 +481,7 @@ export const AdminUsersPage: React.FC<Props> = ({ token, adminRole }) => {
           <Users className="w-5 h-5 text-[#C8F53A]" />
           <span>Foydalanuvchilar ({data?.total || 0})</span>
         </h2>
-        <p className="text-xs text-[#9CA3AF]">Qidiruv, XP/Tanga tuzatish, User ID admin huquqi va bot xabari</p>
+        <p className="text-xs text-[#9CA3AF]">Qidiruv, profil rasmi, XP/Tanga tuzatish va holat boshqaruvi</p>
       </div>
 
       <div className="flex flex-wrap gap-2.5">
@@ -677,22 +647,6 @@ export const AdminUsersPage: React.FC<Props> = ({ token, adminRole }) => {
                 </div>
               )}
 
-              {adminRole === 'owner' && (
-                <button
-                  type="button"
-                  onClick={() => adminRoleMut.mutate(!detailQuery.data.user.adminRole)}
-                  className={`w-full py-2 rounded-xl text-xs font-bold cursor-pointer border ${
-                    detailQuery.data.user.adminRole
-                      ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
-                      : 'bg-[#C8F53A]/15 border-[#C8F53A]/40 text-[#C8F53A]'
-                  }`}
-                >
-                  {detailQuery.data.user.adminRole
-                    ? `Admin huquqini olish (${detailQuery.data.user.adminRole})`
-                    : `User ID (${detailQuery.data.user.telegramId}) ga Admin huquqi berish`}
-                </button>
-              )}
-
               {feedback && (
                 <div className="px-3 py-2 rounded-xl bg-[#C8F53A]/15 text-[#C8F53A] text-xs font-bold">
                   {feedback}
@@ -747,26 +701,6 @@ export const AdminUsersPage: React.FC<Props> = ({ token, adminRole }) => {
                   </div>
                 </div>
               )}
-
-              <div className="space-y-2 bg-[#14151C] p-3 rounded-xl border border-white/[0.04]">
-                <div className="text-xs font-bold text-white">Bot orqali shaxsiy xabar</div>
-                <textarea
-                  rows={2}
-                  value={dmText}
-                  onChange={(e) => setDmText(e.target.value)}
-                  placeholder="Talabaga xabar yozing..."
-                  className="w-full p-2.5 rounded-lg bg-[#1E2029] border border-white/10 text-xs text-white"
-                />
-                <button
-                  type="button"
-                  disabled={!dmText.trim()}
-                  onClick={() => dmMut.mutate()}
-                  className="w-full py-2 rounded-lg bg-[#2A2B35] text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Yuborish</span>
-                </button>
-              </div>
             </>
           )}
         </div>

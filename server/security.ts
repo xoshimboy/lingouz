@@ -75,6 +75,73 @@ export function verifyTelegramInitData(
   }
 }
 
+export function sanitizeHttpsAvatarUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return undefined;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseMiniAppTelegramUser(
+  initData?: string,
+  fallbackUser?: unknown
+): { user: TelegramInitDataUser; startParam?: string } | null {
+  let rawUser: unknown = null;
+  let startParam: string | undefined;
+
+  if (typeof initData === 'string' && initData.trim()) {
+    try {
+      const params = new URLSearchParams(initData);
+      startParam = params.get('start_param') || undefined;
+      const userJson = params.get('user');
+      if (userJson) {
+        rawUser = JSON.parse(userJson);
+      }
+    } catch {
+      rawUser = null;
+    }
+  }
+
+  if (!rawUser && fallbackUser && typeof fallbackUser === 'object') {
+    rawUser = fallbackUser;
+  }
+
+  if (!rawUser || typeof rawUser !== 'object') return null;
+  const obj = rawUser as Record<string, unknown>;
+  const idNum =
+    typeof obj.id === 'number' && Number.isFinite(obj.id) && obj.id > 0
+      ? Math.trunc(obj.id)
+      : typeof obj.id === 'string' && /^\d{1,20}$/.test(obj.id.trim())
+      ? Number(obj.id.trim())
+      : 0;
+  if (!idNum) return null;
+
+  const firstName =
+    typeof obj.first_name === 'string' ? obj.first_name.trim().slice(0, 64) : '';
+  const lastName =
+    typeof obj.last_name === 'string' ? obj.last_name.trim().slice(0, 64) : '';
+  const username =
+    typeof obj.username === 'string' ? obj.username.trim().slice(0, 40) : '';
+  const safePhoto = sanitizeHttpsAvatarUrl(obj.photo_url);
+
+  return {
+    user: {
+      id: idNum,
+      first_name: firstName || username || 'Talaba',
+      last_name: lastName || undefined,
+      username: username || undefined,
+      photo_url: safePhoto,
+    },
+    startParam,
+  };
+}
+
 export interface JwtPayloadBase {
   sub: string;
   kind: 'user' | 'admin';
