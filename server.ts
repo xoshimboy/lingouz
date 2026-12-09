@@ -13,6 +13,7 @@ import authRouter from './server/routes/auth.ts';
 import coursesRouter from './server/routes/courses.ts';
 import gamesRouter from './server/routes/games.ts';
 import leaderboardRouter from './server/routes/leaderboard.ts';
+import memoryRouter from './server/routes/memory.ts';
 import musicRouter from './server/routes/music.ts';
 import ttsRouter from './server/routes/tts.ts';
 import { realtimeHub } from './server/ws.ts';
@@ -79,6 +80,7 @@ async function startServer() {
   app.use('/api/auth', authRouter);
   app.use('/api/courses', coursesRouter);
   app.use('/api/games', gamesRouter);
+  app.use('/api/memory', memoryRouter);
   app.use('/api/leaderboard', leaderboardRouter);
   app.use('/api/tts', ttsRouter);
   app.use('/api/music', musicRouter);

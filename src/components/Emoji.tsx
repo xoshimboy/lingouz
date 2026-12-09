@@ -5,10 +5,16 @@ interface EmojiProps {
   symbol: string;
   label?: string;
   className?: string;
+  fontOnly?: boolean;
 }
 
-export const Emoji: React.FC<EmojiProps> = ({ symbol, label, className = '' }) => {
-  if (hasAppleIcon(symbol)) {
+export const Emoji: React.FC<EmojiProps> = ({
+  symbol,
+  label,
+  className = '',
+  fontOnly = false,
+}) => {
+  if (!fontOnly && hasAppleIcon(symbol)) {
     return (
       <span
         className={`inline-flex items-center justify-center select-none ${className}`}

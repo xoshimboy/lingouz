@@ -5,7 +5,8 @@ O'zbek tilida so'zlashuvchilar uchun mo'ljallangan zamonaviy ingliz tili o'rgani
 - **Qishki rejim ❄️** (60fps qor yog'ishi, Yangi yil taymeri va feyerverki, Web Audio API sokin musiqalari, +10% qishki XP bonusi)
 - **Telegram Mini App** (`initData` HMAC-SHA256 tekshiruvi, referal tizimi, jonli haftalik reyting `Asia/Tashkent` UTC+5)
 - **O'zbekcha TTS (Kamronbek)** server keshlash va Admin paneldan boshqarish
-- **9 sahifali Admin Panel (`/admin`)**: Dashboard, Haftalik reyting, Foydalanuvchilar, O'yinlar analitikasi, So'zlar boshqaruvi, E'lonlar, Ovoz sozlamalari, Topshiriqlar va tadbirlar, Sozlamalar/Audit log.
+- **Xotira Portali (`/xotira`)**: 10 ta xotirani rivojlantiruvchi o'yin (`Juftlik toping`, `Raqamlar xotirasi`, `Ketma-ketlik`, `Joylashuvni eslang`, `So'zlar xotirasi`, `Nima o'zgardi?`, `N-back`, `Tezkor ko'rish`, `Eshitish xotirasi`, `Xotira saroyi`), kunlik 3 ta mashq rejasi 📅, 0–1000 xotira ko'rsatkichi 🧠, 9 ta interaktiv xotira texnikasi darsi 📚 + mini-testlar.
+- **10 sahifali Admin Panel (`/admin`)**: Dashboard, Haftalik reyting, Foydalanuvchilar, O'yinlar analitikasi, So'zlar boshqaruvi, E'lonlar, Ovoz sozlamalari, Topshiriqlar va tadbirlar, **Xotira portali** (o'yinlar, rasmlar, darslar, analitika), Sozlamalar/Audit log.
 
 ## Ishga tushirish
 

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BarChart3,
   BookOpen,
+  Brain,
   Calendar,
   Gamepad2,
   LayoutDashboard,
@@ -32,6 +33,7 @@ import {
   AdminVoicesPage,
   AdminWordsPage,
 } from './AdminPagesSecondary';
+import { AdminMemoryPage } from './AdminMemoryPage';
 
 interface AdminAppProps {
   onBackToApp: () => void;
@@ -47,6 +49,7 @@ const NAV_ITEMS: Array<{ id: AdminPageId; label: string; icon: React.ComponentTy
   { id: 'music', label: 'Musiqa boshqaruvi', icon: Music },
   { id: 'voices', label: 'Ovoz sozlamalari', icon: Volume2 },
   { id: 'challenges', label: 'Topshiriq & tadbirlar', icon: Calendar },
+  { id: 'xotira', label: 'Xotira portali', icon: Brain },
   { id: 'settings', label: 'Sozlamalar', icon: Settings },
 ];
 
@@ -398,6 +401,9 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
           )}
           {page === 'challenges' && (
             <AdminChallengesEventsPage token={session.token} adminRole={session.admin.role} />
+          )}
+          {page === 'xotira' && (
+            <AdminMemoryPage token={session.token} adminRole={session.admin.role} />
           )}
           {page === 'settings' && (
             <AdminSettingsPage token={session.token} adminRole={session.admin.role} />

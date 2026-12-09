@@ -19,6 +19,7 @@ import { WordOfTheDay } from './WordOfTheDay';
 
 interface HomeScreenProps {
   onGoToGames: () => void;
+  onGoToXotira?: () => void;
   onGoToLesson: (lessonId: string) => void;
   onOpenProfile: () => void;
   skipSkeleton?: boolean;
@@ -26,6 +27,7 @@ interface HomeScreenProps {
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onGoToGames,
+  onGoToXotira,
   onGoToLesson,
   onOpenProfile,
   skipSkeleton = false,
@@ -51,6 +53,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const activeDates = useLingoStore((s) => s.activeDates);
   const winterMode = useLingoStore((s) => s.winterMode);
   const serverMeta = useLingoStore((s) => s.serverMeta);
+  const memoryStats = useLingoStore((s) => s.memoryStats);
 
   const claimChallenge = useLingoStore((s) => s.claimChallenge);
   const toggleBookmarkWord = useLingoStore((s) => s.toggleBookmarkWord);
@@ -210,6 +213,39 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             gameStats={gameStats}
             onGoToGames={onGoToGames}
           />
+
+          {/* Xotira Portali Statistika Bo'limi */}
+          <section className="card-surface p-5 space-y-3" aria-label="Xotira statistikasi">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-white">Xotira ko‘rsatkichi 🧠</h2>
+                <p className="text-xs text-[#9CA3AF] mt-0.5">
+                  Kunlik seriya: <strong className="text-white font-mono-nums">{memoryStats.streak} kun</strong> · {memoryStats.totalPlayed} mashq
+                </p>
+              </div>
+              <div className="text-right">
+                <div className="text-2xl font-extrabold font-mono-nums text-white">
+                  {memoryStats.memoryScore}
+                </div>
+                <div className="text-[10px] text-[#9CA3AF] font-mono-nums">/ 1000 ball</div>
+              </div>
+            </div>
+            <div className="h-2 w-full rounded-full bg-white/[0.06] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-white transition-all duration-500"
+                style={{ width: `${Math.min(100, Math.round(memoryStats.memoryScore / 10))}%` }}
+              />
+            </div>
+            {onGoToXotira && (
+              <button
+                type="button"
+                onClick={onGoToXotira}
+                className="w-full min-h-[44px] rounded-2xl bg-[#14151C] border border-white/10 text-xs font-bold text-white hover:border-white/30 transition cursor-pointer"
+              >
+                Xotira portalini ochish →
+              </button>
+            )}
+          </section>
 
           <WeeklyChart weeklyActivity={weeklyActivity} />
 

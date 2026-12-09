@@ -8,6 +8,7 @@ export type AdminPageId =
   | 'voices'
   | 'music'
   | 'challenges'
+  | 'xotira'
   | 'settings';
 
 export interface AdminSession {

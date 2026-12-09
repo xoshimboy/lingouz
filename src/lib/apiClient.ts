@@ -2,6 +2,14 @@ import { soundManager } from './soundManager';
 import { useLingoStore } from '../store/useLingoStore';
 import type { TelegramMiniAppUser } from './telegram';
 import type { Difficulty, GameId, LeaderboardEntry, SoundAssetConfig } from '../types';
+import type {
+  MemoryDifficulty,
+  MemoryGameId,
+  MemoryGameMeta,
+  MemoryLesson,
+  MemoryResultItem,
+  MemoryStatsSummary,
+} from '../types/memory';
 
 export interface StartSessionResponse {
   sessionToken: string;
@@ -171,6 +179,8 @@ export function connectMiniAppWebSocket(token: string | null): () => void {
             useLingoStore.getState().setSoundAssets(msg.assets);
           } else if (msg?.type === 'games:images' && msg.gameImages && typeof msg.gameImages === 'object') {
             useLingoStore.getState().setGameImages(msg.gameImages as Partial<Record<GameId, string>>);
+          } else if (msg?.type === 'memory:catalog') {
+            void fetchMemoryOverview(useLingoStore.getState().serverMeta.token);
           }
         } catch {
           // Ignore malformed message
@@ -200,4 +210,126 @@ export function connectMiniAppWebSocket(token: string | null): () => void {
       // ignore
     }
   };
+}
+
+export async function fetchMemoryOverview(token: string | null): Promise<void> {
+  try {
+    const res = await fetch('/api/memory/overview', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      games?: MemoryGameMeta[];
+      lessons?: MemoryLesson[];
+      stats?: MemoryStatsSummary;
+      recentResults?: MemoryResultItem[];
+    };
+    useLingoStore.getState().setMemoryOverview({
+      games: data.games,
+      lessons: data.lessons,
+      stats: data.stats,
+      recentResults: data.recentResults,
+    });
+  } catch {
+    // Offline fallback
+  }
+}
+
+export async function startMemorySession(
+  token: string | null,
+  payload: { gameId: MemoryGameId; difficulty: MemoryDifficulty }
+): Promise<string | null> {
+  if (!token) return null;
+  try {
+    const res = await fetch('/api/memory/start', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { sessionToken?: string };
+    return data.sessionToken || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function finishMemorySession(
+  token: string | null,
+  payload: {
+    sessionToken?: string | null;
+    gameId: MemoryGameId;
+    difficulty: MemoryDifficulty;
+    correctCount: number;
+    totalCount: number;
+    heartsLeft: number;
+    durationSec: number;
+    stageReached: number;
+    avgReactionMs?: number;
+    score?: number;
+    idempotencyKey: string;
+  }
+): Promise<{ result?: MemoryResultItem; stats?: MemoryStatsSummary } | null> {
+  if (!token) return null;
+  try {
+    const res = await fetch('/api/memory/finish', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        ...payload,
+        sessionToken: payload.sessionToken || undefined,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    useLingoStore.getState().applyMemoryServerFinish({
+      result: data.result,
+      stats: data.stats,
+      recentResults: data.recentResults,
+      user: data.user,
+    });
+    return { result: data.result, stats: data.stats };
+  } catch {
+    return null;
+  }
+}
+
+export async function submitMemoryLessonQuiz(
+  token: string | null,
+  lessonId: string,
+  answers: number[]
+): Promise<{
+  passed: boolean;
+  correctCount: number;
+  totalCount: number;
+  scorePct: number;
+  xpAwarded: number;
+} | null> {
+  if (!token) return null;
+  try {
+    const res = await fetch(`/api/memory/lessons/${encodeURIComponent(lessonId)}/complete`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ answers }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    useLingoStore.getState().applyMemoryServerFinish({
+      stats: data.stats,
+      recentResults: data.recentResults,
+      user: data.user,
+    });
+    return data;
+  } catch {
+    return null;
+  }
 }

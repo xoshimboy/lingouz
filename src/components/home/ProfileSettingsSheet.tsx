@@ -31,6 +31,7 @@ export const ProfileSettingsSheet: React.FC<ProfileSettingsSheetProps> = ({
 }) => {
   const user = useLingoStore((s) => s.user);
   const stats = useLingoStore((s) => s.stats);
+  const memoryStats = useLingoStore((s) => s.memoryStats);
   const winterMode = useLingoStore((s) => s.winterMode);
   const musicEnabled = useLingoStore((s) => s.musicEnabled);
   const musicVolume = useLingoStore((s) => s.musicVolume);
@@ -200,6 +201,11 @@ export const ProfileSettingsSheet: React.FC<ProfileSettingsSheetProps> = ({
                 </span>
                 <span>·</span>
                 <span>{stats.wordsMastered} so‘z</span>
+              </p>
+              <p className="text-[11px] text-white/80 mt-1 flex items-center gap-2 font-mono-nums">
+                <span>🧠 Xotira: <strong>{memoryStats.memoryScore}/1000</strong></span>
+                <span>·</span>
+                <span>🔥 Seriya: <strong>{memoryStats.streak} kun</strong></span>
               </p>
             </div>
           </div>

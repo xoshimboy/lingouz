@@ -8,6 +8,7 @@ import { ProfileSettingsSheet } from './components/home/ProfileSettingsSheet';
 import { LessonsScreen } from './components/lessons/LessonsScreen';
 import { Navbar } from './components/Navbar';
 import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
+import { XotiraPortal } from './components/xotira/XotiraPortal';
 import {
   parseCourseRoute,
   type CourseRouteState,
@@ -51,11 +52,15 @@ export default function App() {
   const initialCourseRoute =
     typeof window !== 'undefined' ? parseCourseRoute(window.location.pathname) : null;
 
+  const initialIsXotira =
+    typeof window !== 'undefined' &&
+    window.location.pathname.startsWith('/xotira');
+
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.location.pathname.startsWith('/admin') : false
   );
   const [activeTab, setActiveTab] = useState<TabId>(() =>
-    initialCourseRoute ? 'lessons' : 'home'
+    initialIsXotira ? 'xotira' : initialCourseRoute ? 'lessons' : 'home'
   );
   const [courseRoute, setCourseRoute] = useState<CourseRouteState>(
     () => initialCourseRoute || { kind: 'hub' }
@@ -74,6 +79,7 @@ export default function App() {
     gameId: GameId;
     isDailyBonus: boolean;
   } | null>(null);
+  const [memoryGameActive, setMemoryGameActive] = useState(false);
 
   const user = useLingoStore((s) => s.user);
   const selectedDifficulty = useLingoStore((s) => s.selectedDifficulty);
@@ -94,6 +100,10 @@ export default function App() {
         return;
       }
       setIsAdminRoute(false);
+      if (path.startsWith('/xotira')) {
+        setActiveTab('xotira');
+        return;
+      }
       const parsedCourse = parseCourseRoute(path);
       if (parsedCourse) {
         setActiveTab('lessons');
@@ -156,6 +166,8 @@ export default function App() {
     setActiveTab(tab);
     if (tab === 'lessons') {
       window.history.pushState({}, '', buildUrlFromCourseRoute(courseRoute));
+    } else if (tab === 'xotira') {
+      window.history.pushState({}, '', '/xotira');
     } else if (window.location.pathname !== '/') {
       window.history.pushState({}, '', '/');
     }
@@ -180,6 +192,7 @@ export default function App() {
   }
 
   const activeGameEntry = runningGame ? getGameById(runningGame.gameId) : null;
+  const anyGameRunning = Boolean(activeGameEntry) || (activeTab === 'xotira' && memoryGameActive);
   const newYearCelebration = winterMode && isNewYearCelebrationDay();
 
   const handleGoToLesson = (lessonId: string) => {
@@ -211,11 +224,11 @@ export default function App() {
 
           {/* Winter Visual Canvases */}
           <SnowfallCanvas enabled={winterMode && snowEnabled} intensity={snowIntensity} />
-          <SnowBurst enabled={winterMode && snowBurstEnabled && !activeGameEntry} />
+          <SnowBurst enabled={winterMode && snowBurstEnabled && !anyGameRunning} />
           <Fireworks active={newYearCelebration} />
 
           {/* Floating Music Player & Audio Engine */}
-          <AudioProvider inGame={Boolean(activeGameEntry)} hideMiniButton={Boolean(activeGameEntry)} />
+          <AudioProvider inGame={anyGameRunning} hideMiniButton={anyGameRunning} />
 
           <div aria-hidden={showOnboarding || undefined} className={showOnboarding ? 'pointer-events-none select-none' : undefined}>
             <main className="relative z-10 max-w-[480px] mx-auto px-4 min-h-screen flex flex-col">
@@ -237,6 +250,7 @@ export default function App() {
                   <HomeScreen
                     skipSkeleton={autostart}
                     onGoToGames={() => handleSelectTab('games')}
+                    onGoToXotira={() => handleSelectTab('xotira')}
                     onGoToLesson={handleGoToLesson}
                     onOpenProfile={() => setProfileOpen(true)}
                   />
@@ -248,6 +262,10 @@ export default function App() {
                       setRunningGame({ gameId, isDailyBonus })
                     }
                   />
+                )}
+
+                {activeTab === 'xotira' && (
+                  <XotiraPortal onGameActiveChange={setMemoryGameActive} />
                 )}
 
                 {activeTab === 'lessons' && (
@@ -268,7 +286,7 @@ export default function App() {
             onOpenProfile={() => setProfileOpen(true)}
             avatarSrc={user.avatar}
             userName={user.name}
-            hidden={Boolean(activeGameEntry)}
+            hidden={anyGameRunning}
           />
 
             <ProfileSettingsSheet

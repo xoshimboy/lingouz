@@ -16,6 +16,17 @@ import type {
   WordItem,
 } from '../src/types/index.ts';
 import type { CourseId } from '../src/types/courses.ts';
+import type {
+  MemoryDifficulty,
+  MemoryGameId,
+  MemoryGameMeta,
+  MemoryLesson,
+  MemoryResultItem,
+} from '../src/types/memory.ts';
+import {
+  INITIAL_MEMORY_GAMES,
+  INITIAL_MEMORY_LESSONS,
+} from '../src/data/memorySeed.ts';
 
 export type AdminRole = 'owner' | 'admin' | 'moderator';
 
@@ -202,6 +213,30 @@ export interface DbCourseTestAttempt {
   createdAt: string;
 }
 
+export interface DbMemorySession {
+  id: string;
+  userId: string;
+  gameId: MemoryGameId;
+  difficulty: MemoryDifficulty;
+  startedAt: number;
+  used: boolean;
+}
+
+export interface DbMemoryResult extends MemoryResultItem {
+  idempotencyKey?: string;
+}
+
+export interface DbMemoryUserStat {
+  userId: string;
+  streak: number;
+  bestStreak: number;
+  lastActiveDate: string | null;
+  completedLessonIds: string[];
+  lessonScores: Record<string, number>;
+  adaptiveDifficulty: Record<MemoryGameId, MemoryDifficulty>;
+  updatedAt: string;
+}
+
 export interface DbState {
   users: DbUser[];
   adminUsers: DbAdminUser[];
@@ -235,6 +270,11 @@ export interface DbState {
   courseProgress: DbCourseProgress[];
   courseTestAttempts: DbCourseTestAttempt[];
   gameImages: Record<string, string>;
+  memoryGames: MemoryGameMeta[];
+  memoryLessons: MemoryLesson[];
+  memoryResults: DbMemoryResult[];
+  memorySessions: DbMemorySession[];
+  memoryStats: DbMemoryUserStat[];
 }
 
 const DB_FILE = path.join(serverConfig.dataDir, 'lingouz-db.json');
@@ -412,6 +452,11 @@ function createSeedState(): DbState {
     courseProgress: [],
     courseTestAttempts: [],
     gameImages: {},
+    memoryGames: INITIAL_MEMORY_GAMES.map((g) => ({ ...g })),
+    memoryLessons: INITIAL_MEMORY_LESSONS.map((l) => ({ ...l })),
+    memoryResults: [],
+    memorySessions: [],
+    memoryStats: [],
   };
 }
 
@@ -439,6 +484,21 @@ class LocalDb {
         }
         if (!this.state.gameImages || typeof this.state.gameImages !== 'object') {
           this.state.gameImages = {};
+        }
+        if (!Array.isArray(this.state.memoryGames) || this.state.memoryGames.length === 0) {
+          this.state.memoryGames = INITIAL_MEMORY_GAMES.map((g) => ({ ...g }));
+        }
+        if (!Array.isArray(this.state.memoryLessons) || this.state.memoryLessons.length === 0) {
+          this.state.memoryLessons = INITIAL_MEMORY_LESSONS.map((l) => ({ ...l }));
+        }
+        if (!Array.isArray(this.state.memoryResults)) {
+          this.state.memoryResults = [];
+        }
+        if (!Array.isArray(this.state.memorySessions)) {
+          this.state.memorySessions = [];
+        }
+        if (!Array.isArray(this.state.memoryStats)) {
+          this.state.memoryStats = [];
         }
         const portraits = [
           '/avatars/avatar-aziz.jpg',

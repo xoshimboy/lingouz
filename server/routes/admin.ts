@@ -1313,4 +1313,381 @@ adminRouter.delete(
   }
 );
 
+// 12. Xotira portali boshqaruvi (o'yinlar, rasmlar, texnik darslar va analitika)
+const AdminMemoryGameIdSchema = z.enum([
+  'memory-match',
+  'number-memory',
+  'sequence-simon',
+  'grid-pattern',
+  'word-memory',
+  'spot-change',
+  'n-back',
+  'flash-count',
+  'auditory-memory',
+  'memory-palace',
+]);
+
+adminRouter.get('/memory/games', requireAdminAuth(), (_req, res) => {
+  const games = [...db.getState().memoryGames].sort((a, b) => a.sortOrder - b.sortOrder);
+  res.json({ games });
+});
+
+adminRouter.put(
+  '/memory/games/:id',
+  requireAdminAuth(['owner', 'admin']),
+  (req: AuthedRequest, res) => {
+    const idParsed = AdminMemoryGameIdSchema.safeParse(req.params.id);
+    if (!idParsed.success) {
+      res.status(400).json({ error: "Noto'g'ri xotira o'yin ID" });
+      return;
+    }
+    const schema = z.object({
+      title: z.string().trim().min(2).max(60).optional(),
+      shortDesc: z.string().trim().min(4).max(180).optional(),
+      emoji: z.string().trim().min(1).max(12).optional(),
+      sortOrder: z.number().int().min(1).max(100).optional(),
+      active: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "O'yin ma'lumotlari noto'g'ri" });
+      return;
+    }
+    const state = db.getState();
+    const game = state.memoryGames.find((g) => g.id === idParsed.data);
+    if (!game) {
+      res.status(404).json({ error: "O'yin topilmadi" });
+      return;
+    }
+    Object.assign(game, parsed.data);
+    db.addAudit(
+      req.auth!.sub,
+      req.auth!.name || 'Admin',
+      'MEMORY_GAME_UPDATE',
+      'memoryGame',
+      game.id,
+      `${game.title} (${game.active ? 'faol' : 'yashirin'})`
+    );
+    db.save();
+    realtimeHub.broadcast({ type: 'memory:catalog' });
+    res.json({ game });
+  }
+);
+
+adminRouter.post(
+  '/memory/games/:id/image',
+  requireAdminAuth(['owner', 'admin']),
+  (req: AuthedRequest, res) => {
+    const idParsed = AdminMemoryGameIdSchema.safeParse(req.params.id);
+    if (!idParsed.success) {
+      res.status(400).json({ error: "Noto'g'ri xotira o'yin ID" });
+      return;
+    }
+    const schema = z.object({
+      fileName: z.string().min(1).max(120).optional(),
+      base64Data: z.string().min(16).max(8_000_000),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Rasm ma'lumoti noto'g'ri" });
+      return;
+    }
+
+    const base64Body = parsed.data.base64Data.includes(',')
+      ? parsed.data.base64Data.split(',')[1]
+      : parsed.data.base64Data;
+    const buffer = Buffer.from(base64Body, 'base64');
+    if (buffer.length < 32 || buffer.length > 4_000_000) {
+      res.status(400).json({ error: 'Rasm hajmi 4 MB dan oshmasligi kerak' });
+      return;
+    }
+    const detected = detectImageFile(buffer);
+    if (!detected) {
+      res.status(400).json({ error: 'Faqat PNG, JPG yoki WEBP rasm yuklang' });
+      return;
+    }
+
+    const state = db.getState();
+    const game = state.memoryGames.find((g) => g.id === idParsed.data);
+    if (!game) {
+      res.status(404).json({ error: "O'yin topilmadi" });
+      return;
+    }
+
+    fs.mkdirSync(serverConfig.imagesDir, { recursive: true });
+    const outName = `mem-${game.id}-${Date.now()}${detected.ext}`;
+    const resolved = safeResolveWithin(serverConfig.imagesDir, outName);
+    if (!resolved) {
+      res.status(400).json({ error: 'Fayl nomi xato' });
+      return;
+    }
+
+    if (game.coverImageUrl && game.coverImageUrl.startsWith('/api/media/images/')) {
+      const oldResolved = safeResolveWithin(
+        serverConfig.imagesDir,
+        game.coverImageUrl.replace('/api/media/images/', '')
+      );
+      if (oldResolved && fs.existsSync(oldResolved)) {
+        try {
+          fs.unlinkSync(oldResolved);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    fs.writeFileSync(resolved, buffer);
+    game.coverImageUrl = `/api/media/images/${outName}`;
+
+    db.addAudit(
+      req.auth!.sub,
+      req.auth!.name || 'Admin',
+      'MEMORY_GAME_IMAGE',
+      'memoryGame',
+      game.id,
+      `${game.title} rasmi yangilandi`
+    );
+    db.save();
+    realtimeHub.broadcast({ type: 'memory:catalog' });
+    res.json({ ok: true, game });
+  }
+);
+
+adminRouter.delete(
+  '/memory/games/:id/image',
+  requireAdminAuth(['owner', 'admin']),
+  (req: AuthedRequest, res) => {
+    const idParsed = AdminMemoryGameIdSchema.safeParse(req.params.id);
+    if (!idParsed.success) {
+      res.status(400).json({ error: "Noto'g'ri xotira o'yin ID" });
+      return;
+    }
+    const state = db.getState();
+    const game = state.memoryGames.find((g) => g.id === idParsed.data);
+    if (!game) {
+      res.status(404).json({ error: "O'yin topilmadi" });
+      return;
+    }
+    if (game.coverImageUrl && game.coverImageUrl.startsWith('/api/media/images/')) {
+      const oldResolved = safeResolveWithin(
+        serverConfig.imagesDir,
+        game.coverImageUrl.replace('/api/media/images/', '')
+      );
+      if (oldResolved && fs.existsSync(oldResolved)) {
+        try {
+          fs.unlinkSync(oldResolved);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    delete game.coverImageUrl;
+    db.addAudit(
+      req.auth!.sub,
+      req.auth!.name || 'Admin',
+      'MEMORY_GAME_IMAGE_DELETE',
+      'memoryGame',
+      game.id,
+      `${game.title} rasmi o'chirildi`
+    );
+    db.save();
+    realtimeHub.broadcast({ type: 'memory:catalog' });
+    res.json({ ok: true, game });
+  }
+);
+
+const MemoryQuizSchema = z.object({
+  id: z.string().min(1).max(32),
+  question: z.string().trim().min(3).max(240),
+  options: z.array(z.string().trim().min(1).max(160)).min(2).max(5),
+  correctIndex: z.number().int().min(0).max(4),
+  explanation: z.string().trim().max(240).default(''),
+});
+
+adminRouter.get('/memory/lessons', requireAdminAuth(), (_req, res) => {
+  const lessons = [...db.getState().memoryLessons].sort((a, b) => a.sortOrder - b.sortOrder);
+  res.json({ lessons });
+});
+
+adminRouter.post(
+  '/memory/lessons',
+  requireAdminAuth(['owner', 'admin']),
+  (req: AuthedRequest, res) => {
+    const schema = z.object({
+      title: z.string().trim().min(2).max(90),
+      emoji: z.string().trim().min(1).max(12).default('🧠'),
+      summary: z.string().trim().min(4).max(200),
+      durationMin: z.number().int().min(1).max(30).default(4),
+      sortOrder: z.number().int().min(1).max(100).default(20),
+      published: z.boolean().default(true),
+      contentMd: z.string().trim().min(10).max(8000),
+      drillPrompt: z.string().trim().max(300).optional(),
+      drillItems: z.array(z.string().trim().min(1).max(80)).max(6).optional(),
+      quiz: z.array(MemoryQuizSchema).min(1).max(5).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Dars ma'lumotlari to'liq emas" });
+      return;
+    }
+
+    const lesson = {
+      id: `mem-lesson-${Date.now()}`,
+      title: parsed.data.title,
+      emoji: parsed.data.emoji,
+      summary: parsed.data.summary,
+      durationMin: parsed.data.durationMin,
+      sortOrder: parsed.data.sortOrder,
+      published: parsed.data.published,
+      contentMd: parsed.data.contentMd,
+      drill: {
+        type: 'association' as const,
+        prompt: parsed.data.drillPrompt || "Asosiy g'oyani o'z misolingiz bilan tasavvur qiling.",
+        items: parsed.data.drillItems?.length
+          ? parsed.data.drillItems
+          : ['1. Tasavvur qiling', '2. Bog‘lang', '3. Eslang'],
+        answerHint: 'Qisqa amaliy takrorlash natijani mustahkamlaydi.',
+      },
+      quiz: parsed.data.quiz?.length
+        ? parsed.data.quiz
+        : [
+            {
+              id: 'q1',
+              question: `${parsed.data.title} texnikasining asosiy maqsadi nima?`,
+              options: ['Xotirani kuchaytirish', 'Vaqtni behuda sarflash', 'Matnni o‘chirish'],
+              correctIndex: 0,
+              explanation: 'Ushbu texnika ma’lumotni samarali saqlash uchun xizmat qiladi.',
+            },
+          ],
+      updatedAt: new Date().toISOString(),
+    };
+
+    db.getState().memoryLessons.push(lesson);
+    db.addAudit(
+      req.auth!.sub,
+      req.auth!.name || 'Admin',
+      'MEMORY_LESSON_CREATE',
+      'memoryLesson',
+      lesson.id,
+      lesson.title
+    );
+    db.save();
+    realtimeHub.broadcast({ type: 'memory:catalog' });
+    res.json({ lesson });
+  }
+);
+
+adminRouter.put(
+  '/memory/lessons/:id',
+  requireAdminAuth(['owner', 'admin']),
+  (req: AuthedRequest, res) => {
+    const schema = z.object({
+      title: z.string().trim().min(2).max(90).optional(),
+      emoji: z.string().trim().min(1).max(12).optional(),
+      summary: z.string().trim().min(4).max(200).optional(),
+      durationMin: z.number().int().min(1).max(30).optional(),
+      sortOrder: z.number().int().min(1).max(100).optional(),
+      published: z.boolean().optional(),
+      contentMd: z.string().trim().min(10).max(8000).optional(),
+      quiz: z.array(MemoryQuizSchema).min(1).max(5).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Dars ma'lumotlari noto'g'ri" });
+      return;
+    }
+
+    const state = db.getState();
+    const lesson = state.memoryLessons.find((l) => l.id === req.params.id);
+    if (!lesson) {
+      res.status(404).json({ error: 'Dars topilmadi' });
+      return;
+    }
+    Object.assign(lesson, parsed.data, { updatedAt: new Date().toISOString() });
+    db.addAudit(
+      req.auth!.sub,
+      req.auth!.name || 'Admin',
+      'MEMORY_LESSON_UPDATE',
+      'memoryLesson',
+      lesson.id,
+      lesson.title
+    );
+    db.save();
+    realtimeHub.broadcast({ type: 'memory:catalog' });
+    res.json({ lesson });
+  }
+);
+
+adminRouter.delete(
+  '/memory/lessons/:id',
+  requireAdminAuth(['owner', 'admin']),
+  (req: AuthedRequest, res) => {
+    const state = db.getState();
+    const exists = state.memoryLessons.some((l) => l.id === req.params.id);
+    if (!exists) {
+      res.status(404).json({ error: 'Dars topilmadi' });
+      return;
+    }
+    state.memoryLessons = state.memoryLessons.filter((l) => l.id !== req.params.id);
+    db.addAudit(
+      req.auth!.sub,
+      req.auth!.name || 'Admin',
+      'MEMORY_LESSON_DELETE',
+      'memoryLesson',
+      req.params.id,
+      "Xotira darsi o'chirildi"
+    );
+    db.save();
+    realtimeHub.broadcast({ type: 'memory:catalog' });
+    res.json({ ok: true });
+  }
+);
+
+adminRouter.get('/memory/analytics', requireAdminAuth(), (_req, res) => {
+  const state = db.getState();
+  const totalRuns = state.memoryResults.length;
+  const activePlayers = new Set(state.memoryResults.map((r) => r.userId)).size;
+  const avgScore = totalRuns
+    ? Math.round(state.memoryResults.reduce((s, r) => s + r.score, 0) / totalRuns)
+    : 0;
+  const avgAccuracy = totalRuns
+    ? Math.round(state.memoryResults.reduce((s, r) => s + r.accuracy, 0) / totalRuns)
+    : 0;
+
+  const games = state.memoryGames.map((g) => {
+    const runs = state.memoryResults.filter((r) => r.gameId === g.id);
+    const played = runs.length;
+    const wins = runs.filter((r) => r.won).length;
+    return {
+      id: g.id,
+      title: g.title,
+      emoji: g.emoji,
+      active: g.active,
+      played,
+      winRate: played ? Math.round((wins / played) * 100) : 0,
+      avgScore: played ? Math.round(runs.reduce((s, r) => s + r.score, 0) / played) : 0,
+      avgAccuracy: played ? Math.round(runs.reduce((s, r) => s + r.accuracy, 0) / played) : 0,
+    };
+  });
+
+  const diffDist = {
+    easy: state.memoryResults.filter((r) => r.difficulty === 'easy').length,
+    medium: state.memoryResults.filter((r) => r.difficulty === 'medium').length,
+    hard: state.memoryResults.filter((r) => r.difficulty === 'hard').length,
+  };
+
+  res.json({
+    summary: {
+      totalRuns,
+      activePlayers,
+      avgScore,
+      avgAccuracy,
+      publishedLessons: state.memoryLessons.filter((l) => l.published).length,
+    },
+    games,
+    diffDist,
+    recentResults: state.memoryResults.slice(0, 15),
+  });
+});
+
 export default adminRouter;

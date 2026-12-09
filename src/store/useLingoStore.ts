@@ -14,6 +14,18 @@ import {
   INITIAL_WEEKLY_ACTIVITY,
 } from '../data/mock';
 import {
+  INITIAL_MEMORY_GAMES,
+  INITIAL_MEMORY_LESSONS,
+} from '../data/memorySeed';
+import {
+  computeMemoryAchievements,
+  computeMemoryScore,
+  computeMemoryScoreGrowth,
+  computeMemoryTypeBreakdown,
+  getAllMemoryGameIds,
+  getDailyMemoryPlan,
+} from '../lib/memoryLogic';
+import {
   calculateAccuracy,
   calculateLevel,
   calculateStreak,
@@ -46,6 +58,14 @@ import type {
   WeeklyDay,
   WordProgress,
 } from '../types';
+import type {
+  MemoryDifficulty,
+  MemoryGameId,
+  MemoryGameMeta,
+  MemoryLesson,
+  MemoryResultItem,
+  MemoryStatsSummary,
+} from '../types/memory';
 
 export interface ServerMetaState {
   connected: boolean;
@@ -93,6 +113,10 @@ export interface LingoState {
   localMusicTracks: MusicTrackMeta[];
   soundAssets: SoundAssetConfig[];
   gameImages: Partial<Record<GameId, string>>;
+  memoryGames: MemoryGameMeta[];
+  memoryLessons: MemoryLesson[];
+  memoryResults: MemoryResultItem[];
+  memoryStats: MemoryStatsSummary;
   serverMeta: ServerMetaState;
 
   finishGame: (result: GameResultInput) => {
@@ -155,6 +179,63 @@ export interface LingoState {
     userRank?: number;
     xpToNextRank?: number;
   }) => void;
+  setMemoryOverview: (payload: {
+    games?: MemoryGameMeta[];
+    lessons?: MemoryLesson[];
+    stats?: MemoryStatsSummary;
+    recentResults?: MemoryResultItem[];
+  }) => void;
+  applyMemoryServerFinish: (payload: {
+    result?: MemoryResultItem;
+    stats?: MemoryStatsSummary;
+    recentResults?: MemoryResultItem[];
+    user?: Partial<UserProfile>;
+  }) => void;
+  recordMemoryLocalFallback: (result: MemoryResultItem) => void;
+}
+
+function buildDefaultMemoryStats(
+  games: MemoryGameMeta[] = INITIAL_MEMORY_GAMES,
+  results: MemoryResultItem[] = [],
+  completedLessonIds: string[] = [],
+  lessonScores: Record<string, number> = {}
+): MemoryStatsSummary {
+  const todayStr = getTodayDateString();
+  const resultsToday = results.filter((r) => r.createdAt.slice(0, 10) === todayStr);
+  const dailyPlan = getDailyMemoryPlan(todayStr, games, resultsToday);
+  const personalRecords = {} as Record<
+    MemoryGameId,
+    { highScore: number; bestAccuracy: number; played: number }
+  >;
+  const adaptiveDifficulty = {} as Record<MemoryGameId, MemoryDifficulty>;
+  for (const id of getAllMemoryGameIds()) {
+    const subset = results.filter((r) => r.gameId === id);
+    personalRecords[id] = {
+      highScore: subset.reduce((m, r) => Math.max(m, r.score), 0),
+      bestAccuracy: subset.reduce((m, r) => Math.max(m, r.accuracy), 0),
+      played: subset.length,
+    };
+    adaptiveDifficulty[id] = 'medium';
+  }
+  const memoryScore = computeMemoryScore(results);
+  const streak = dailyPlan.completedAll ? 1 : 0;
+  return {
+    memoryScore,
+    weeklyGrowthPct: computeMemoryScoreGrowth(results),
+    streak,
+    bestStreak: streak,
+    lastActiveDate: dailyPlan.completedAll ? todayStr : null,
+    totalPlayed: results.length,
+    totalWon: results.filter((r) => r.won).length,
+    dailyGoalDone: dailyPlan.completedAll,
+    dailyPlan: dailyPlan.items,
+    typeBreakdown: computeMemoryTypeBreakdown(results),
+    personalRecords,
+    adaptiveDifficulty,
+    completedLessonIds,
+    lessonScores,
+    achievements: computeMemoryAchievements(results, streak, memoryScore, completedLessonIds),
+  };
 }
 
 function createZeroGameStats(): Record<GameId, GameStat> {
@@ -211,6 +292,10 @@ export const useLingoStore = create<LingoState>()(
       localMusicTracks: [],
       soundAssets: [],
       gameImages: {},
+      memoryGames: INITIAL_MEMORY_GAMES,
+      memoryLessons: INITIAL_MEMORY_LESSONS,
+      memoryResults: [],
+      memoryStats: buildDefaultMemoryStats(INITIAL_MEMORY_GAMES, []),
       serverMeta: {
         connected: false,
         token: null,
@@ -692,6 +777,36 @@ export const useLingoStore = create<LingoState>()(
             xpToNextRank: payload.xpToNextRank ?? state.serverMeta.xpToNextRank,
           },
         })),
+
+      setMemoryOverview: (payload) =>
+        set((state) => ({
+          memoryGames: payload.games ?? state.memoryGames,
+          memoryLessons: payload.lessons ?? state.memoryLessons,
+          memoryStats: payload.stats ?? state.memoryStats,
+          memoryResults: payload.recentResults ?? state.memoryResults,
+        })),
+
+      applyMemoryServerFinish: (payload) =>
+        set((state) => ({
+          memoryStats: payload.stats ?? state.memoryStats,
+          memoryResults: payload.recentResults ?? state.memoryResults,
+          user: payload.user ? { ...state.user, ...payload.user } : state.user,
+        })),
+
+      recordMemoryLocalFallback: (result) =>
+        set((state) => {
+          const nextResults = [result, ...state.memoryResults].slice(0, 30);
+          const nextStats = buildDefaultMemoryStats(
+            state.memoryGames,
+            nextResults,
+            state.memoryStats.completedLessonIds,
+            state.memoryStats.lessonScores
+          );
+          return {
+            memoryResults: nextResults,
+            memoryStats: nextStats,
+          };
+        }),
     }),
     {
       name: 'lingo-store',
