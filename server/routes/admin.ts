@@ -1,11 +1,16 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { serverConfig } from '../config.ts';
-import { computeLeaderboardRanks, db, resolveUserAdminRole, type AdminRole } from '../db.ts';
+import { computeLeaderboardRanks, db, resolveUserAdminRole, type AdminRole, type DbMusicTrack } from '../db.ts';
 import {
   createRateLimiter,
+  detectAudioFile,
+  detectImageFile,
   hashPasscode,
+  safeResolveWithin,
   signJwt,
   verifyJwt,
   verifyPasscode,
@@ -324,6 +329,7 @@ adminRouter.get('/analytics/overview', requireAdminAuth(), (req, res) => {
       ttsRequestsMonth: state.ttsUsage.requestsCount,
       ttsCacheHits: state.ttsUsage.cacheHits,
       onlineNow: realtimeHub.getOnlineCount(),
+      newLeadsCount: state.leads.filter((l) => l.status === 'yangi').length,
     },
     series,
     recentActivity: state.gameResults.slice(0, 12),
@@ -698,6 +704,81 @@ adminRouter.post('/users/:id/dm', requireAdminAuth(['owner', 'admin']), async (r
   res.json(out);
 });
 
+adminRouter.post('/users/:id/avatar', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    avatarUrl: z.string().max(200).optional(),
+    base64Data: z.string().max(4_000_000).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Rasm ma'lumotlari noto'g'ri" });
+    return;
+  }
+  const user = db.getState().users.find((u) => u.id === req.params.id);
+  if (!user) {
+    res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
+    return;
+  }
+
+  if (parsed.data.avatarUrl && /^(\/avatars\/|\/api\/media\/avatars\/)/.test(parsed.data.avatarUrl)) {
+    user.avatar = parsed.data.avatarUrl;
+  } else if (parsed.data.base64Data) {
+    const cleanBase64 = parsed.data.base64Data.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length > 2_500_000) {
+      res.status(400).json({ error: 'Maksimal rasm hajmi 2.5 MB' });
+      return;
+    }
+    const detected = detectImageFile(buffer);
+    if (!detected) {
+      res.status(400).json({ error: 'Faqat PNG, JPG yoki WEBP rasm yuklash mumkin' });
+      return;
+    }
+    fs.mkdirSync(serverConfig.avatarsDir, { recursive: true });
+    const fileName = `adm-u-${crypto.randomBytes(8).toString('hex')}${detected.ext}`;
+    fs.writeFileSync(path.join(serverConfig.avatarsDir, fileName), buffer);
+    user.avatar = `/api/media/avatars/${fileName}`;
+  } else {
+    res.status(400).json({ error: 'Rasm fayli yoki manzilini tanlang' });
+    return;
+  }
+
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'USER_AVATAR_UPDATE', 'user', user.id, 'Profil rasmi yangilandi');
+  db.save();
+  res.json({ ok: true, avatar: user.avatar, user });
+});
+
+adminRouter.post('/upload/image', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    folder: z.enum(['avatars', 'images']).default('images'),
+    fileName: z.string().max(120).optional(),
+    base64Data: z.string().min(20).max(4_000_000),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Rasm formati noto'g'ri yoki hajmi juda katta" });
+    return;
+  }
+  const cleanBase64 = parsed.data.base64Data.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+  const buffer = Buffer.from(cleanBase64, 'base64');
+  if (buffer.length > 2_500_000) {
+    res.status(400).json({ error: 'Maksimal rasm hajmi 2.5 MB' });
+    return;
+  }
+  const detected = detectImageFile(buffer);
+  if (!detected) {
+    res.status(400).json({ error: 'Faqat PNG, JPG yoki WEBP rasm yuklash mumkin' });
+    return;
+  }
+  const dir = parsed.data.folder === 'avatars' ? serverConfig.avatarsDir : serverConfig.imagesDir;
+  fs.mkdirSync(dir, { recursive: true });
+  const fileName = `img-${crypto.randomBytes(8).toString('hex')}${detected.ext}`;
+  fs.writeFileSync(path.join(dir, fileName), buffer);
+  const url = `/api/media/${parsed.data.folder}/${fileName}`;
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'MEDIA_IMAGE_UPLOAD', 'media', fileName, url);
+  res.json({ ok: true, url });
+});
+
 // 4. O'yinlar analitikasi
 adminRouter.get('/analytics/games', requireAdminAuth(), (_req, res) => {
   const state = db.getState();
@@ -779,6 +860,7 @@ adminRouter.post('/words', requireAdminAuth(['owner', 'admin']), (req: AuthedReq
     ipa: z.string().trim().max(60).default('/.../'),
     example: z.string().trim().max(240).default(''),
     exampleUz: z.string().trim().max(240).default(''),
+    imageUrl: z.string().trim().max(240).optional(),
     status: z.enum(['published', 'draft']).default('published'),
   });
   const parsed = schema.safeParse(req.body);
@@ -895,6 +977,7 @@ adminRouter.post('/announcements', requireAdminAuth(['owner', 'admin']), async (
   const schema = z.object({
     title: z.string().trim().min(2).max(120),
     body: z.string().trim().min(2).max(1200),
+    imageUrl: z.string().trim().max(240).optional(),
     segment: z.enum(['all', 'active7d', 'inactive', 'top50', 'winter']).default('all'),
     sendNow: z.boolean().default(true),
     scheduledFor: z.string().optional(),
@@ -931,6 +1014,7 @@ adminRouter.post('/announcements', requireAdminAuth(['owner', 'admin']), async (
       type: 'announcement:new',
       title: parsed.data.title,
       body: parsed.data.body,
+      imageUrl: parsed.data.imageUrl,
     });
   }
 
@@ -938,6 +1022,7 @@ adminRouter.post('/announcements', requireAdminAuth(['owner', 'admin']), async (
     id: `ann-${Date.now()}`,
     title: parsed.data.title,
     body: parsed.data.body,
+    imageUrl: parsed.data.imageUrl,
     segment: parsed.data.segment,
     status: parsed.data.sendNow ? ('sent' as const) : ('scheduled' as const),
     scheduledFor: parsed.data.scheduledFor,
@@ -1217,8 +1302,174 @@ adminRouter.delete('/admins/:id', requireAdminAuth(['owner']), (req: AuthedReque
   res.json({ ok: true });
 });
 
+// 10. Musiqa boshqaruvi (Admin Panel orqali qo'shish, yoqish/o'chirish, o'chirish)
+adminRouter.get('/music', requireAdminAuth(), (_req, res) => {
+  const state = db.getState();
+  res.json({ tracks: state.musicTracks });
+});
+
+adminRouter.post('/music/upload', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    title: z.string().trim().min(1).max(80),
+    subtitle: z.string().trim().max(120).default("Admin qo'shgan fon musiqasi"),
+    emoji: z.string().trim().max(8).default('🎵'),
+    coverImageUrl: z.string().trim().max(240).optional(),
+    fileName: z.string().min(3).max(160),
+    base64Data: z.string().min(20).max(15_000_000),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Musiqa ma'lumotlari noto'g'ri yoki fayl hajmi juda katta" });
+    return;
+  }
+
+  const cleanBase64 = parsed.data.base64Data.replace(/^data:audio\/[a-zA-Z0-9+.-]+;base64,/, '');
+  const buffer = Buffer.from(cleanBase64, 'base64');
+  if (buffer.length > 10_500_000) {
+    res.status(400).json({ error: 'Maksimal musiqa hajmi 10 MB' });
+    return;
+  }
+
+  const detected = detectAudioFile(buffer, parsed.data.fileName);
+  if (!detected) {
+    res.status(400).json({ error: 'Faqat haqiqiy MP3, WAV, OGG yoki M4A audio yuklang' });
+    return;
+  }
+
+  fs.mkdirSync(serverConfig.customMusicDir, { recursive: true });
+  const fileName = `track-${crypto.randomBytes(6).toString('hex')}${detected.ext}`;
+  fs.writeFileSync(path.join(serverConfig.customMusicDir, fileName), buffer);
+
+  const track: DbMusicTrack = {
+    id: `adm-music-${Date.now()}`,
+    title: parsed.data.title,
+    subtitle: parsed.data.subtitle || "Admin qo'shgan trek",
+    emoji: parsed.data.emoji || '🎵',
+    coverImageUrl: parsed.data.coverImageUrl || undefined,
+    fileName,
+    mimeType: detected.mime,
+    sizeBytes: buffer.length,
+    url: `/api/music/file/${encodeURIComponent(fileName)}`,
+    enabled: true,
+    createdAt: new Date().toISOString(),
+  };
+
+  db.getState().musicTracks.unshift(track);
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'MUSIC_UPLOAD', 'music', track.id, track.title);
+  db.save();
+  realtimeHub.broadcast({ type: 'music:tracks' });
+  res.json({ track });
+});
+
+adminRouter.put('/music/:id', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    title: z.string().trim().min(1).max(80).optional(),
+    subtitle: z.string().trim().max(120).optional(),
+    emoji: z.string().trim().max(8).optional(),
+    coverImageUrl: z.string().trim().max(240).optional(),
+    enabled: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Musiqa ma'lumotlari noto'g'ri" });
+    return;
+  }
+  const state = db.getState();
+  const track = state.musicTracks.find((t) => t.id === req.params.id);
+  if (!track) {
+    res.status(404).json({ error: 'Musiqa topilmadi' });
+    return;
+  }
+  Object.assign(track, parsed.data);
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'MUSIC_UPDATE', 'music', track.id, track.title);
+  db.save();
+  realtimeHub.broadcast({ type: 'music:tracks' });
+  res.json({ track });
+});
+
+adminRouter.delete('/music/:id', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const state = db.getState();
+  const track = state.musicTracks.find((t) => t.id === req.params.id);
+  if (!track) {
+    res.status(404).json({ error: 'Musiqa topilmadi' });
+    return;
+  }
+  const resolved = safeResolveWithin(serverConfig.customMusicDir, track.fileName);
+  if (resolved && fs.existsSync(resolved)) {
+    try {
+      fs.unlinkSync(resolved);
+    } catch {
+      // ignore
+    }
+  }
+  state.musicTracks = state.musicTracks.filter((t) => t.id !== req.params.id);
+  db.addAudit(req.auth!.sub, req.auth!.name || 'Admin', 'MUSIC_DELETE', 'music', track.id, track.title);
+  db.save();
+  realtimeHub.broadcast({ type: 'music:tracks' });
+  res.json({ ok: true });
+});
+
+// 11. Telegram Bot boshqaruvi va simulyator
 adminRouter.get('/bot/status', requireAdminAuth(['owner', 'admin']), (_req, res) => {
   res.json(botManager.getStatus());
+});
+
+adminRouter.post('/bot/token', requireAdminAuth(['owner']), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    action: z.enum(['connect', 'disconnect']).default('connect'),
+    token: z.string().trim().max(200).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Bot sozlamasi noto'g'ri" });
+    return;
+  }
+
+  if (parsed.data.action === 'disconnect') {
+    await botManager.disconnectBot();
+    db.addAudit(req.auth!.sub, req.auth!.name || 'Owner', 'BOT_DISCONNECT', 'bot', 'runtime', 'Runtime bot token uzildi');
+    res.json({ ok: true, status: botManager.getStatus() });
+    return;
+  }
+
+  if (!parsed.data.token) {
+    res.status(400).json({ error: 'BotFather tokenini kiriting' });
+    return;
+  }
+
+  const out = await botManager.configureAndStart(parsed.data.token);
+  if (!out.ok) {
+    res.status(400).json({ error: out.error || "Botni ishga tushirib bo'lmadi" });
+    return;
+  }
+
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Owner',
+    'BOT_CONNECT',
+    'bot',
+    out.username || 'telegram',
+    `Bot jonli ulandi (@${out.username || 'bot'})`
+  );
+  res.json({ ok: true, username: out.username, status: botManager.getStatus() });
+});
+
+adminRouter.post('/bot/simulate', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    command: z.string().trim().min(1).max(60),
+    userId: z.string().trim().max(40).default('100001'),
+    name: z.string().trim().max(40).default('Talaba'),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Buyruq noto'g'ri" });
+    return;
+  }
+  const result = botManager.simulateCommand(parsed.data.command, {
+    id: parsed.data.userId,
+    name: parsed.data.name,
+  });
+  res.json(result);
 });
 
 adminRouter.post('/bot/test', requireAdminAuth(['owner', 'admin']), async (req: AuthedRequest, res) => {
@@ -1241,6 +1492,127 @@ adminRouter.post('/bot/test', requireAdminAuth(['owner', 'admin']), async (req: 
     result.ok ? 'Sinov xabari yuborildi' : `Xato: ${result.error}`
   );
   res.json(result);
+});
+
+// 11. Arizalar (Onboarding Leads) — STRICTLY ADMIN ONLY
+function filterLeadsList(
+  leads: ReturnType<typeof db.getState>['leads'],
+  query: Record<string, unknown>
+) {
+  const statusFilter = String(query.status || '').trim();
+  const courseFilter = String(query.course || '').trim().toLowerCase();
+  const dateFilter = String(query.date || '').trim();
+  const search = String(query.q || '').trim().toLowerCase();
+
+  return leads
+    .filter((lead) => {
+      if (statusFilter && statusFilter !== 'all' && lead.status !== statusFilter) {
+        return false;
+      }
+      if (
+        courseFilter &&
+        courseFilter !== 'all' &&
+        !lead.interested_courses.some((c) => c.toLowerCase().includes(courseFilter))
+      ) {
+        return false;
+      }
+      if (dateFilter && !lead.created_at.startsWith(dateFilter)) {
+        return false;
+      }
+      if (search) {
+        const hay = `${lead.name} ${lead.phone}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+adminRouter.get('/leads', requireAdminAuth(), (req, res) => {
+  const state = db.getState();
+  const filtered = filterLeadsList(state.leads, req.query as Record<string, unknown>);
+  res.json({
+    leads: filtered,
+    total: state.leads.length,
+    newCount: state.leads.filter((l) => l.status === 'yangi').length,
+  });
+});
+
+adminRouter.get('/leads/export', requireAdminAuth(), (req, res) => {
+  const state = db.getState();
+  const filtered = filterLeadsList(state.leads, req.query as Record<string, unknown>);
+  const header = ['Sana', 'Ism', 'Telefon', 'Kurslar', 'Mavzular', 'Holat', 'Izoh'].join(',');
+  const rows = filtered.map((lead) =>
+    [
+      escapeCsvCell(lead.created_at.slice(0, 16).replace('T', ' ')),
+      escapeCsvCell(lead.name || '-'),
+      escapeCsvCell(lead.phone),
+      escapeCsvCell(lead.interested_courses.join(' | ')),
+      escapeCsvCell(lead.interested_topics.join(' | ')),
+      escapeCsvCell(lead.status),
+      escapeCsvCell(lead.note || ''),
+    ].join(',')
+  );
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="lingouz-arizalar.csv"');
+  res.send(`\uFEFF${[header, ...rows].join('\n')}`);
+});
+
+adminRouter.patch('/leads/:id', requireAdminAuth(['owner', 'admin', 'moderator']), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    status: z.enum(['yangi', "bog'langan", 'rad etilgan']).optional(),
+    note: z.string().max(500).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Ariza ma'lumoti noto'g'ri" });
+    return;
+  }
+
+  const state = db.getState();
+  const lead = state.leads.find((l) => l.id === req.params.id);
+  if (!lead) {
+    res.status(404).json({ error: 'Ariza topilmadi' });
+    return;
+  }
+
+  if (parsed.data.status) {
+    lead.status = parsed.data.status;
+  }
+  if (typeof parsed.data.note === 'string') {
+    lead.note = parsed.data.note.trim().slice(0, 500);
+  }
+  lead.updated_at = new Date().toISOString();
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'LEAD_UPDATE',
+    'lead',
+    lead.id,
+    `Ariza holati: ${lead.status}`
+  );
+  db.save();
+  res.json({ ok: true, lead });
+});
+
+adminRouter.delete('/leads/:id', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
+  const state = db.getState();
+  const idx = state.leads.findIndex((l) => l.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Ariza topilmadi' });
+    return;
+  }
+  const [removed] = state.leads.splice(idx, 1);
+  db.addAudit(
+    req.auth!.sub,
+    req.auth!.name || 'Admin',
+    'LEAD_DELETE',
+    'lead',
+    removed.id,
+    'Ariza ochirildi'
+  );
+  db.save();
+  res.json({ ok: true });
 });
 
 export default adminRouter;

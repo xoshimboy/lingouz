@@ -9,6 +9,8 @@ import {
   LogOut,
   Megaphone,
   Menu,
+  Music,
+  PhoneCall,
   Settings,
   ShieldCheck,
   Trophy,
@@ -19,6 +21,7 @@ import {
 import { getTelegramWebApp } from '../../lib/telegram';
 import { useLingoStore } from '../../store/useLingoStore';
 import { adminFetch, type AdminPageId, type AdminSession } from './adminApi';
+import { AdminLeadsPage } from './AdminLeadsPage';
 import {
   AdminDashboardPage,
   AdminGamesAnalyticsPage,
@@ -28,6 +31,7 @@ import {
 import {
   AdminAnnouncementsPage,
   AdminChallengesEventsPage,
+  AdminMusicPage,
   AdminSettingsPage,
   AdminVoicesPage,
   AdminWordsPage,
@@ -39,11 +43,13 @@ interface AdminAppProps {
 
 const NAV_ITEMS: Array<{ id: AdminPageId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'leads', label: '📞 Arizalar', icon: PhoneCall },
   { id: 'leaderboard', label: 'Haftalik reyting', icon: Trophy },
   { id: 'users', label: 'Foydalanuvchilar', icon: Users },
   { id: 'games', label: "O'yinlar analitikasi", icon: Gamepad2 },
   { id: 'words', label: "So'zlar boshqaruvi", icon: BookOpen },
   { id: 'announcements', label: "E'lonlar", icon: Megaphone },
+  { id: 'music', label: 'Musiqa boshqaruvi', icon: Music },
   { id: 'voices', label: 'Ovoz sozlamalari', icon: Volume2 },
   { id: 'challenges', label: 'Topshiriq & tadbirlar', icon: Calendar },
   { id: 'settings', label: 'Sozlamalar', icon: Settings },
@@ -497,6 +503,9 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
               adminRole={session.admin.role}
             />
           )}
+          {page === 'leads' && (
+            <AdminLeadsPage token={session.token} adminRole={session.admin.role} />
+          )}
           {page === 'leaderboard' && (
             <AdminLeaderboardPage
               token={session.token}
@@ -523,6 +532,9 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
           )}
           {page === 'announcements' && (
             <AdminAnnouncementsPage token={session.token} adminRole={session.admin.role} />
+          )}
+          {page === 'music' && (
+            <AdminMusicPage token={session.token} adminRole={session.admin.role} />
           )}
           {page === 'voices' && (
             <AdminVoicesPage token={session.token} adminRole={session.admin.role} />

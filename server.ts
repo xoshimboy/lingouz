@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
@@ -6,11 +7,13 @@ import helmet from 'helmet';
 import pino from 'pino';
 import { createServer as createViteServer } from 'vite';
 import { serverConfig } from './server/config.ts';
+import { safeResolveWithin } from './server/security.ts';
 import adminRouter from './server/routes/admin.ts';
 import authRouter from './server/routes/auth.ts';
 import coursesRouter from './server/routes/courses.ts';
 import gamesRouter from './server/routes/games.ts';
 import leaderboardRouter from './server/routes/leaderboard.ts';
+import leadsRouter from './server/routes/leads.ts';
 import musicRouter from './server/routes/music.ts';
 import ttsRouter from './server/routes/tts.ts';
 import { botManager } from './server/services/bot.ts';
@@ -48,16 +51,38 @@ async function startServer() {
     })
   );
 
-  app.use(express.json({ limit: '3mb' }));
+  app.use(express.json({ limit: '16mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, status: 'healthy', service: 'lingouz-api' });
+  });
+
+  app.get('/api/media/:folder/:fileName', (req, res) => {
+    const folder = req.params.folder;
+    const baseDir =
+      folder === 'avatars'
+        ? serverConfig.avatarsDir
+        : folder === 'images'
+        ? serverConfig.imagesDir
+        : null;
+    if (!baseDir) {
+      res.status(404).end();
+      return;
+    }
+    const resolved = safeResolveWithin(baseDir, req.params.fileName);
+    if (!resolved || !fs.existsSync(resolved)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(resolved);
   });
 
   app.use('/api/auth', authRouter);
   app.use('/api/courses', coursesRouter);
   app.use('/api/games', gamesRouter);
   app.use('/api/leaderboard', leaderboardRouter);
+  app.use('/api/leads', leadsRouter);
   app.use('/api/tts', ttsRouter);
   app.use('/api/music', musicRouter);
   app.use('/api/admin', adminRouter);

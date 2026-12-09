@@ -85,8 +85,16 @@ export const MusicPlayerSheet: React.FC<MusicPlayerSheetProps> = ({
         <div className="bg-[#14151C] rounded-2xl p-4 border border-white/[0.06] space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-12 h-12 rounded-2xl bg-[#2A2B35] flex items-center justify-center shrink-0">
-                <Emoji symbol={activeTrack?.emoji || '🎵'} className="text-2xl" />
+              <div className="w-12 h-12 rounded-2xl bg-[#2A2B35] flex items-center justify-center shrink-0 overflow-hidden">
+                {activeTrack?.coverImageUrl ? (
+                  <img
+                    src={activeTrack.coverImageUrl}
+                    alt={activeTrack.title}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Emoji symbol={activeTrack?.emoji || '🎵'} className="text-2xl" />
+                )}
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-extrabold text-white truncate">
@@ -171,7 +179,15 @@ export const MusicPlayerSheet: React.FC<MusicPlayerSheetProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <Emoji symbol={track.emoji} className="text-xl shrink-0" />
+                    {track.coverImageUrl ? (
+                      <img
+                        src={track.coverImageUrl}
+                        alt={track.title}
+                        className="w-9 h-9 rounded-xl object-cover shrink-0 bg-[#2A2B35]"
+                      />
+                    ) : (
+                      <Emoji symbol={track.emoji} className="text-xl shrink-0" />
+                    )}
                     <div className="min-w-0">
                       <div className="text-sm font-bold truncate">{track.title}</div>
                       <div className="text-[11px] text-[#9CA3AF] truncate">{track.subtitle}</div>

@@ -115,6 +115,7 @@ export interface LingoState {
   markNotificationsRead: () => void;
   toggleMuted: () => void;
   updateUserName: (name: string) => void;
+  updateUserAvatar: (avatar: string) => void;
   spendCoins: (amount: number) => boolean;
   resetStats: () => void;
 
@@ -167,14 +168,7 @@ function createZeroGameStats(): Record<GameId, GameStat> {
 }
 
 function getDefaultActiveDates(): string[] {
-  const dates: string[] = [];
-  const now = new Date();
-  for (let i = 0; i < 12; i++) {
-    const d = new Date(now);
-    d.setDate(now.getDate() - i);
-    dates.push(getTodayDateString(d));
-  }
-  return dates;
+  return [];
 }
 
 const defaultWinter = isDefaultWinterSeason();
@@ -185,9 +179,9 @@ export const useLingoStore = create<LingoState>()(
       user: INITIAL_USER,
       stats: INITIAL_STATS,
       gameStats: INITIAL_GAME_STATS,
-      masteredWords: ['w001', 'w002', 'w003', 'w004', 'w005', 'w007', 'w009', 'w010', 'w021', 'w022'],
+      masteredWords: [],
       wordProgress: {},
-      bookmarkedWords: ['w064', 'w119'],
+      bookmarkedWords: [],
       history: INITIAL_GAME_HISTORY,
       dailyChallenges: INITIAL_DAILY_CHALLENGES,
       achievements: INITIAL_ACHIEVEMENTS,
@@ -217,8 +211,8 @@ export const useLingoStore = create<LingoState>()(
       serverMeta: {
         connected: false,
         token: null,
-        userRank: 4,
-        xpToNextRank: 120,
+        userRank: 1,
+        xpToNextRank: 0,
         weekEndsAt: null,
         winterBonusPct: 10,
         eventMultiplier: 1,
@@ -556,9 +550,28 @@ export const useLingoStore = create<LingoState>()(
       updateUserName: (name) => {
         const trimmed = name.trim();
         if (!trimmed) return;
+        const token = get().serverMeta.token;
         set((state) => ({
           user: { ...state.user, name: trimmed },
           leaderboard: state.leaderboard.map((e) => (e.isUser ? { ...e, name: trimmed } : e)),
+        }));
+        if (token) {
+          fetch('/api/auth/profile', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ name: trimmed }),
+          }).catch(() => {});
+        }
+      },
+
+      updateUserAvatar: (avatar) => {
+        if (!avatar) return;
+        set((state) => ({
+          user: { ...state.user, avatar },
+          leaderboard: state.leaderboard.map((e) => (e.isUser ? { ...e, avatar } : e)),
         }));
       },
 
@@ -581,7 +594,7 @@ export const useLingoStore = create<LingoState>()(
             level: 'A1',
             streak: 0,
             lastPlayDate: today,
-            coins: 50,
+            coins: 0,
             todayMinutes: 0,
           },
           stats: {
@@ -598,13 +611,17 @@ export const useLingoStore = create<LingoState>()(
           gameStats: createZeroGameStats(),
           masteredWords: [],
           wordProgress: {},
+          bookmarkedWords: [],
           history: [],
           dailyChallenges: INITIAL_DAILY_CHALLENGES.map((c) => ({ ...c, progress: 0, claimed: false })),
           achievements: INITIAL_ACHIEVEMENTS.map((a) => ({ ...a, unlocked: false, unlockedAt: null })),
           weeklyActivity: INITIAL_WEEKLY_ACTIVITY.map((d) => ({ ...d, minutes: 0 })),
-          leaderboard: INITIAL_LEADERBOARD.map((e) =>
-            e.isUser ? { ...e, name: state.user.name, weeklyXp: 0, level: 'A1' as const } : e
-          ).sort((a, b) => b.weeklyXp - a.weeklyXp),
+          leaderboard: [
+            { id: state.user.id || 'u-self', name: state.user.name, avatar: state.user.avatar, weeklyXp: 0, level: 'A1' as const, isUser: true },
+          ],
+          lessons: INITIAL_LESSONS.map((l) => ({ ...l, progress: 0 })),
+          notifications: [],
+          metricHistory: INITIAL_METRIC_HISTORY,
           activeDates: [],
         });
       },
@@ -674,6 +691,13 @@ export const useLingoStore = create<LingoState>()(
     }),
     {
       name: 'lingo-store',
+      version: 2,
+      migrate: (persisted, version) => {
+        if (version < 2) {
+          return {} as LingoState;
+        }
+        return persisted as LingoState;
+      },
       partialize: (state) => {
         const { serverMeta, ...rest } = state;
         // Keep session token out of localStorage; only cache non-sensitive state

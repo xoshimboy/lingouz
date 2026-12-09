@@ -7,6 +7,7 @@ import { HomeScreen } from './components/home/HomeScreen';
 import { ProfileSettingsSheet } from './components/home/ProfileSettingsSheet';
 import { LessonsScreen } from './components/lessons/LessonsScreen';
 import { Navbar } from './components/Navbar';
+import { OnboardingOverlay } from './components/onboarding/OnboardingOverlay';
 import {
   parseCourseRoute,
   type CourseRouteState,
@@ -22,6 +23,7 @@ import {
   connectMiniAppWebSocket,
   fetchSoundConfig,
 } from './lib/apiClient';
+import { ONBOARDING_STORAGE_KEY } from './lib/onboarding';
 import { soundManager } from './lib/soundManager';
 import { initTelegramMiniApp } from './lib/telegram';
 import { isNewYearCelebrationDay } from './lib/winter';
@@ -58,6 +60,15 @@ export default function App() {
     () => initialCourseRoute || { kind: 'hub' }
   );
   const [profileOpen, setProfileOpen] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || autostart) return false;
+    if (window.location.pathname.startsWith('/admin')) return false;
+    try {
+      return localStorage.getItem(ONBOARDING_STORAGE_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
   const [runningGame, setRunningGame] = useState<{
     gameId: GameId;
     isDailyBonus: boolean;
@@ -206,7 +217,8 @@ export default function App() {
           {/* Floating Music Player & Audio Engine */}
           <AudioProvider inGame={Boolean(activeGameEntry)} hideMiniButton={Boolean(activeGameEntry)} />
 
-          <main className="relative z-10 max-w-[480px] mx-auto px-4 min-h-screen flex flex-col">
+          <div aria-hidden={showOnboarding || undefined} className={showOnboarding ? 'pointer-events-none select-none' : undefined}>
+            <main className="relative z-10 max-w-[480px] mx-auto px-4 min-h-screen flex flex-col">
             {activeGameEntry && runningGame ? (
               <GameShell
                 game={activeGameEntry}
@@ -259,11 +271,16 @@ export default function App() {
             hidden={Boolean(activeGameEntry)}
           />
 
-          <ProfileSettingsSheet
-            open={profileOpen}
-            onClose={() => setProfileOpen(false)}
-            onOpenAdmin={navigateToAdmin}
-          />
+            <ProfileSettingsSheet
+              open={profileOpen}
+              onClose={() => setProfileOpen(false)}
+              onOpenAdmin={navigateToAdmin}
+            />
+          </div>
+
+          {showOnboarding && (
+            <OnboardingOverlay onComplete={() => setShowOnboarding(false)} />
+          )}
         </div>
       </MotionConfig>
     </ErrorBoundary>

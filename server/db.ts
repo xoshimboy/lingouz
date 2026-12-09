@@ -98,6 +98,7 @@ export interface DbWeeklyScore {
 
 export interface DbWord extends WordItem {
   status: 'published' | 'draft';
+  imageUrl?: string;
   wrongRatePct?: number;
   createdAt: string;
 }
@@ -116,6 +117,7 @@ export interface DbAnnouncement {
   id: string;
   title: string;
   body: string;
+  imageUrl?: string;
   segment: 'all' | 'active7d' | 'inactive' | 'top50' | 'winter';
   status: 'draft' | 'sent' | 'scheduled';
   scheduledFor?: string;
@@ -123,6 +125,20 @@ export interface DbAnnouncement {
   failedCount: number;
   createdAt: string;
   sentAt?: string;
+}
+
+export interface DbMusicTrack {
+  id: string;
+  title: string;
+  subtitle: string;
+  emoji: string;
+  coverImageUrl?: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  url: string;
+  enabled: boolean;
+  createdAt: string;
 }
 
 export interface DbAuditLog {
@@ -186,6 +202,19 @@ export interface DbCourseTestAttempt {
   createdAt: string;
 }
 
+export interface DbLead {
+  id: string;
+  name: string;
+  phone: string;
+  interested_courses: string[];
+  interested_topics: string[];
+  consent: boolean;
+  created_at: string;
+  updated_at?: string;
+  status: 'yangi' | "bog'langan" | 'rad etilgan';
+  note: string;
+}
+
 export interface DbState {
   users: DbUser[];
   adminUsers: DbAdminUser[];
@@ -215,8 +244,10 @@ export interface DbState {
     errorsCount: number;
   };
   ttsErrors: DbTtsError[];
+  musicTracks: DbMusicTrack[];
   courseProgress: DbCourseProgress[];
   courseTestAttempts: DbCourseTestAttempt[];
+  leads: DbLead[];
 }
 
 const DB_FILE = path.join(serverConfig.dataDir, 'lingouz-db.json');
@@ -240,212 +271,46 @@ function createSeedState(): DbState {
 
   const seedUsers: DbUser[] = [
     {
-      id: 'user-azizbek',
+      id: 'user-guest',
       telegramId: '100001',
-      username: 'azizbek_uz',
-      name: 'Azizbek',
-      avatar: 'https://api.dicebear.com/9.x/avataaars/svg?seed=Azizbek&backgroundColor=2a2b35',
-      xp: 1840,
-      level: 'B1',
-      streak: 12,
-      bestStreak: 16,
+      username: 'talaba',
+      name: 'Talaba',
+      avatar: '/avatars/avatar-aziz.jpg',
+      xp: 0,
+      level: 'A1',
+      streak: 0,
+      bestStreak: 0,
       lastPlayDate: today,
-      coins: 340,
+      coins: 0,
       dailyGoalMinutes: 20,
-      todayMinutes: 14,
-      gamesPlayed: 42,
-      gamesWon: 34,
-      correctAnswers: 318,
-      totalAnswers: 379,
-      wordsMastered: 164,
-      lessonsCompleted: 14,
+      todayMinutes: 0,
+      gamesPlayed: 0,
+      gamesWon: 0,
+      correctAnswers: 0,
+      totalAnswers: 0,
+      wordsMastered: 0,
+      lessonsCompleted: 0,
       isBanned: false,
-      createdAt: new Date(now.getTime() - 25 * 86400_000).toISOString(),
+      createdAt: now.toISOString(),
       lastActiveAt: now.toISOString(),
     },
-    {
-      id: 'lb-madina',
-      telegramId: '100002',
-      username: 'madina_en',
-      name: 'Madina',
-      avatar: 'https://api.dicebear.com/9.x/avataaars/svg?seed=Madina&backgroundColor=2a2b35',
-      xp: 3820,
-      level: 'C1',
-      streak: 24,
-      bestStreak: 24,
-      lastPlayDate: today,
-      coins: 610,
-      dailyGoalMinutes: 30,
-      todayMinutes: 28,
-      gamesPlayed: 71,
-      gamesWon: 63,
-      correctAnswers: 612,
-      totalAnswers: 680,
-      wordsMastered: 310,
-      lessonsCompleted: 22,
-      isBanned: false,
-      createdAt: new Date(now.getTime() - 40 * 86400_000).toISOString(),
-      lastActiveAt: new Date(now.getTime() - 1800_000).toISOString(),
-    },
-    {
-      id: 'lb-sardor',
-      telegramId: '100003',
-      username: 'sardor_pro',
-      name: 'Sardor',
-      avatar: 'https://api.dicebear.com/9.x/avataaars/svg?seed=Sardor&backgroundColor=2a2b35',
-      xp: 2490,
-      level: 'B2',
-      streak: 15,
-      bestStreak: 18,
-      lastPlayDate: today,
-      coins: 450,
-      dailyGoalMinutes: 20,
-      todayMinutes: 22,
-      gamesPlayed: 56,
-      gamesWon: 44,
-      correctAnswers: 440,
-      totalAnswers: 510,
-      wordsMastered: 230,
-      lessonsCompleted: 18,
-      isBanned: false,
-      createdAt: new Date(now.getTime() - 32 * 86400_000).toISOString(),
-      lastActiveAt: new Date(now.getTime() - 3600_000).toISOString(),
-    },
-    {
-      id: 'lb-nilufar',
-      telegramId: '100004',
-      username: 'nilufar_ielts',
-      name: 'Nilufar',
-      avatar: 'https://api.dicebear.com/9.x/avataaars/svg?seed=Nilufar&backgroundColor=2a2b35',
-      xp: 2150,
-      level: 'B2',
-      streak: 11,
-      bestStreak: 14,
-      lastPlayDate: today,
-      coins: 390,
-      dailyGoalMinutes: 20,
-      todayMinutes: 19,
-      gamesPlayed: 48,
-      gamesWon: 39,
-      correctAnswers: 380,
-      totalAnswers: 435,
-      wordsMastered: 195,
-      lessonsCompleted: 15,
-      isBanned: false,
-      createdAt: new Date(now.getTime() - 19 * 86400_000).toISOString(),
-      lastActiveAt: new Date(now.getTime() - 7200_000).toISOString(),
-    },
-    {
-      id: 'lb-jasur',
-      telegramId: '100005',
-      username: 'jasur_tash',
-      name: 'Jasur',
-      avatar: 'https://api.dicebear.com/9.x/avataaars/svg?seed=Jasur&backgroundColor=2a2b35',
-      xp: 1210,
-      level: 'B1',
-      streak: 6,
-      bestStreak: 9,
-      lastPlayDate: today,
-      coins: 210,
-      dailyGoalMinutes: 10,
-      todayMinutes: 10,
-      gamesPlayed: 29,
-      gamesWon: 21,
-      correctAnswers: 210,
-      totalAnswers: 265,
-      wordsMastered: 112,
-      lessonsCompleted: 9,
-      isBanned: false,
-      createdAt: new Date(now.getTime() - 12 * 86400_000).toISOString(),
-      lastActiveAt: new Date(now.getTime() - 14400_000).toISOString(),
-    },
-    {
-      id: 'lb-kamola',
-      telegramId: '100006',
-      username: 'kamola_study',
-      name: 'Kamola',
-      avatar: 'https://api.dicebear.com/9.x/avataaars/svg?seed=Kamola&backgroundColor=2a2b35',
-      xp: 780,
-      level: 'A2',
-      streak: 4,
-      bestStreak: 7,
-      lastPlayDate: today,
-      coins: 165,
-      dailyGoalMinutes: 10,
-      todayMinutes: 8,
-      gamesPlayed: 19,
-      gamesWon: 14,
-      correctAnswers: 130,
-      totalAnswers: 170,
-      wordsMastered: 78,
-      lessonsCompleted: 6,
-      isBanned: false,
-      createdAt: new Date(now.getTime() - 8 * 86400_000).toISOString(),
-      lastActiveAt: new Date(now.getTime() - 28800_000).toISOString(),
-    },
   ];
-
-  const weeklyXpMap: Record<string, { xp: number; prevRank: number }> = {
-    'lb-madina': { xp: 1420, prevRank: 1 },
-    'lb-sardor': { xp: 1180, prevRank: 3 },
-    'lb-nilufar': { xp: 940, prevRank: 2 },
-    'user-azizbek': { xp: 820, prevRank: 5 },
-    'lb-jasur': { xp: 690, prevRank: 4 },
-    'lb-kamola': { xp: 510, prevRank: 6 },
-  };
 
   const weeklyScores: DbWeeklyScore[] = seedUsers.map((u) => ({
     weekStartKey: weekKey,
     userId: u.id,
-    xp: weeklyXpMap[u.id]?.xp ?? 200,
-    prevRank: weeklyXpMap[u.id]?.prevRank ?? null,
+    xp: 0,
+    prevRank: null,
     winnerMarked: false,
     prizeSent: false,
     updatedAt: u.lastActiveAt,
   }));
 
-  const gameIds: GameId[] = [
-    'memory-match',
-    'speed-quiz',
-    'listening-dictation',
-    'word-scramble',
-    'sentence-builder',
-    'pronunciation-coach',
-    'true-false-blitz',
-  ];
-
-  const sampleResults: DbGameResult[] = Array.from({ length: 28 }).map((_, i) => {
-    const u = seedUsers[i % seedUsers.length];
-    const gId = gameIds[i % gameIds.length];
-    const dayOffset = Math.floor(i / 2);
-    const createdAt = new Date(now.getTime() - dayOffset * 86400_000).toISOString();
-    const score = 720 + ((i * 137) % 980);
-    const xpEarned = 48 + ((i * 19) % 85);
-    const accuracy = 72 + ((i * 7) % 28);
-    return {
-      id: `res-seed-${i + 1}`,
-      userId: u.id,
-      userName: u.name,
-      gameId: gId,
-      difficulty: i % 3 === 0 ? 'hard' : i % 2 === 0 ? 'medium' : 'easy',
-      score,
-      xpEarned,
-      winterBonusXp: Math.max(4, Math.round(xpEarned * 0.1)),
-      coinsEarned: 12,
-      correctCount: 8 + (i % 4),
-      totalCount: 10 + (i % 2),
-      accuracy,
-      durationSec: 42 + (i % 55),
-      won: accuracy >= 70,
-      createdAt,
-    };
-  });
-
-  const dbWords: DbWord[] = WORDS.map((w, idx) => ({
+  const dbWords: DbWord[] = WORDS.map((w) => ({
     ...w,
     status: 'published',
-    wrongRatePct: 12 + ((idx * 7) % 34),
-    createdAt: new Date(now.getTime() - 30 * 86400_000).toISOString(),
+    wrongRatePct: 0,
+    createdAt: now.toISOString(),
   }));
 
   const dbSentences: DbSentence[] = [
@@ -482,31 +347,19 @@ function createSeedState(): DbState {
     users: seedUsers,
     adminUsers: [],
     gameSessions: [],
-    gameResults: sampleResults,
+    gameResults: [],
     weeklyScores,
     referrals: [],
     words: dbWords,
     sentences: dbSentences,
     soundAssets: DEFAULT_SOUND_ASSETS,
-    announcements: [
-      {
-        id: 'ann-winter',
-        title: "Qishki o'rganish mavsumi boshlandi! ❄️",
-        body: "Barcha o'yinlarda +10% qishki XP bonusi faol. Haftalik reytingda kuchli uchlikka kiring!",
-        segment: 'all',
-        status: 'sent',
-        sentCount: seedUsers.length,
-        failedCount: 0,
-        createdAt: new Date(now.getTime() - 2 * 86400_000).toISOString(),
-        sentAt: new Date(now.getTime() - 2 * 86400_000).toISOString(),
-      },
-    ],
+    announcements: [],
     challenges: [
       {
         id: 'ch-words',
         title: '10 ta yangi so‘z o‘rganing',
         type: 'learn_words',
-        progress: 6,
+        progress: 0,
         target: 10,
         xpReward: 50,
         claimed: false,
@@ -515,7 +368,7 @@ function createSeedState(): DbState {
         id: 'ch-games',
         title: '2 ta o‘yin o‘ynang',
         type: 'play_game',
-        progress: 1,
+        progress: 0,
         target: 2,
         xpReward: 40,
         claimed: false,
@@ -531,10 +384,10 @@ function createSeedState(): DbState {
       },
     ],
     achievements: [
-      { id: 'ach-first-win', title: 'Birinchi g‘alaba', description: 'Istalgan o‘yinda ilk marta g‘alaba qozoning', emoji: '🎉', unlocked: true, unlockedAt: today },
-      { id: 'ach-10-games', title: 'Faol o‘yinchi', description: '10 ta o‘yinni yakunlang', emoji: '🎮', unlocked: true, unlockedAt: today },
-      { id: 'ach-7-streak', title: '7 kunlik seriya', description: 'Ketma-ket 7 kun mashq qiling', emoji: '🔥', unlocked: true, unlockedAt: today },
-      { id: 'ach-100-words', title: 'Lug‘at ustasi', description: '100 ta so‘zni to‘liq o‘zlashtiring', emoji: '📚', unlocked: true, unlockedAt: today },
+      { id: 'ach-first-win', title: 'Birinchi g‘alaba', description: 'Istalgan o‘yinda ilk marta g‘alaba qozoning', emoji: '🎉', unlocked: false, unlockedAt: null },
+      { id: 'ach-10-games', title: 'Faol o‘yinchi', description: '10 ta o‘yinni yakunlang', emoji: '🎮', unlocked: false, unlockedAt: null },
+      { id: 'ach-7-streak', title: '7 kunlik seriya', description: 'Ketma-ket 7 kun mashq qiling', emoji: '🔥', unlocked: false, unlockedAt: null },
+      { id: 'ach-100-words', title: 'Lug‘at ustasi', description: '100 ta so‘zni to‘liq o‘zlashtiring', emoji: '📚', unlocked: false, unlockedAt: null },
       { id: 'ach-perfect', title: 'Mukammal natija', description: 'Bir o‘yinda 100% aniqlik ko‘rsating', emoji: '🎯', unlocked: false, unlockedAt: null },
       { id: 'ach-lightning', title: 'Tezkor zehn', description: 'Tezkor viktorinada 1200+ ball to‘plang', emoji: '⚡', unlocked: false, unlockedAt: null },
       { id: 'ach-speaker', title: 'Ravon talaffuz', description: 'Talaffuz murabbiyida 3 marta yuting', emoji: '🎙️', unlocked: false, unlockedAt: null },
@@ -560,27 +413,18 @@ function createSeedState(): DbState {
       snowParticlesDefault: 'medium',
       maxSessionXpPerGame: 1500,
     },
-    auditLogs: [
-      {
-        id: 'audit-seed-1',
-        actorId: 'system',
-        actorName: 'Tizim',
-        action: 'SEED_INIT',
-        targetType: 'system',
-        targetId: 'lingouz',
-        detail: "Boshlang'ich demo ma'lumotlar yaratildi",
-        createdAt: now.toISOString(),
-      },
-    ],
+    auditLogs: [],
     ttsUsage: {
       monthKey,
-      requestsCount: 14,
-      cacheHits: 11,
+      requestsCount: 0,
+      cacheHits: 0,
       errorsCount: 0,
     },
     ttsErrors: [],
+    musicTracks: [],
     courseProgress: [],
     courseTestAttempts: [],
+    leads: [],
   };
 }
 
@@ -597,12 +441,29 @@ class LocalDb {
         if (!this.state.soundAssets || this.state.soundAssets.length === 0) {
           this.state.soundAssets = DEFAULT_SOUND_ASSETS;
         }
+        if (!Array.isArray(this.state.musicTracks)) {
+          this.state.musicTracks = [];
+        }
         if (!Array.isArray(this.state.courseProgress)) {
           this.state.courseProgress = [];
         }
         if (!Array.isArray(this.state.courseTestAttempts)) {
           this.state.courseTestAttempts = [];
         }
+        if (!Array.isArray(this.state.leads)) {
+          this.state.leads = [];
+        }
+        const portraits = [
+          '/avatars/avatar-aziz.jpg',
+          '/avatars/avatar-madina.jpg',
+          '/avatars/avatar-jasur.jpg',
+          '/avatars/avatar-sevara.jpg',
+        ];
+        this.state.users.forEach((u, idx) => {
+          if (!u.avatar || u.avatar.includes('dicebear.com') || u.avatar.startsWith('/src/assets/')) {
+            u.avatar = portraits[idx % portraits.length];
+          }
+        });
       } catch {
         this.state = createSeedState();
         this.saveSync();

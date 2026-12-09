@@ -168,6 +168,74 @@ export function safeResolveWithin(baseDir: string, unsafeFileName: string): stri
   return resolved;
 }
 
+export function detectImageFile(
+  buffer: Buffer
+): { ext: '.png' | '.jpg' | '.webp'; mime: string } | null {
+  if (!buffer || buffer.length < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    return { ext: '.png', mime: 'image/png' };
+  }
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { ext: '.jpg', mime: 'image/jpeg' };
+  }
+  // WEBP: RIFF....WEBP
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { ext: '.webp', mime: 'image/webp' };
+  }
+  return null;
+}
+
+export function detectAudioFile(
+  buffer: Buffer,
+  fileName: string
+): { ext: '.mp3' | '.wav' | '.ogg' | '.m4a'; mime: string } | null {
+  if (!buffer || buffer.length < 12) return null;
+  const lower = fileName.toLowerCase();
+
+  // WAV: RIFF....WAVE
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WAVE'
+  ) {
+    return { ext: '.wav', mime: 'audio/wav' };
+  }
+  // OGG: OggS
+  if (buffer.subarray(0, 4).toString('ascii') === 'OggS') {
+    return { ext: '.ogg', mime: 'audio/ogg' };
+  }
+  // MP3: ID3 tag or MPEG audio frame sync (FF Ex / FF Fx)
+  if (
+    buffer.subarray(0, 3).toString('ascii') === 'ID3' ||
+    (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)
+  ) {
+    return { ext: '.mp3', mime: 'audio/mpeg' };
+  }
+  // M4A / MP4 audio: ....ftyp
+  if (buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+    return { ext: '.m4a', mime: 'audio/mp4' };
+  }
+  // Fallback for valid MP3 without ID3 header starting with zero padding
+  if (lower.endsWith('.mp3')) {
+    const scanLimit = Math.min(buffer.length - 1, 2048);
+    for (let i = 0; i < scanLimit; i++) {
+      if (buffer[i] === 0xff && (buffer[i + 1] & 0xe0) === 0xe0) {
+        return { ext: '.mp3', mime: 'audio/mpeg' };
+      }
+    }
+  }
+  return null;
+}
+
 export function createRateLimiter(options: { windowMs: number; maxRequests: number }) {
   const buckets = new Map<string, number[]>();
   return (req: Request, res: Response, next: NextFunction): void => {

@@ -30,5 +30,9 @@ export const serverConfig = {
   dataDir: path.resolve(process.cwd(), '.data'),
   ttsCacheDir: path.resolve(process.cwd(), '.data', 'tts-cache'),
   customAudioDir: path.resolve(process.cwd(), '.data', 'custom-audio'),
+  customMusicDir: path.resolve(process.cwd(), '.data', 'custom-music'),
+  avatarsDir: path.resolve(process.cwd(), '.data', 'media', 'avatars'),
+  imagesDir: path.resolve(process.cwd(), '.data', 'media', 'images'),
+  botRuntimeFile: path.resolve(process.cwd(), '.data', 'bot-runtime.json'),
   publicMusicDir: path.resolve(process.cwd(), 'public', 'music'),
 };

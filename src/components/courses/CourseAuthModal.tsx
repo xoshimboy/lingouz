@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy, Lock, Mail, User, X } from 'lucide-react';
 import { useCourseStore } from '../../store/useCourseStore';
 import { useLingoStore } from '../../store/useLingoStore';
+import { Avatar } from '../Avatar';
 
 interface CourseAuthModalProps {
   open: boolean;
@@ -75,13 +76,16 @@ export const CourseAuthModal: React.FC<CourseAuthModalProps> = ({ open, onClose 
 
         {/* Current active User ID box */}
         <div className="rounded-2xl ios-glass-subtle p-3.5 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[11px] text-white/55">
-              Joriy hisob: <span className="text-white font-semibold">{user.name}</span>
-              {user.email ? ` (${user.email})` : connected ? ' · Faol' : ' · Lokal'}
-            </div>
-            <div className="text-xs font-mono-nums text-white mt-0.5 truncate">
-              User ID: <span className="font-bold">{displayId}</span>
+          <div className="flex items-center gap-3 min-w-0">
+            <Avatar src={user.avatar} name={user.name} sizeClass="w-10 h-10" />
+            <div className="min-w-0">
+              <div className="text-[11px] text-white/55 truncate">
+                Joriy hisob: <span className="text-white font-semibold">{user.name}</span>
+                {user.email ? ` (${user.email})` : connected ? ' · Faol' : ' · Lokal'}
+              </div>
+              <div className="text-xs font-mono-nums text-white mt-0.5 truncate">
+                User ID: <span className="font-bold">{displayId}</span>
+              </div>
             </div>
           </div>
           <button

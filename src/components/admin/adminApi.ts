@@ -1,11 +1,13 @@
 export type AdminPageId =
   | 'dashboard'
+  | 'leads'
   | 'leaderboard'
   | 'users'
   | 'games'
   | 'words'
   | 'announcements'
   | 'voices'
+  | 'music'
   | 'challenges'
   | 'settings';
 

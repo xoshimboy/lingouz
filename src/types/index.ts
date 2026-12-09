@@ -206,6 +206,7 @@ export interface MusicTrackMeta {
   title: string;
   subtitle: string;
   emoji: string;
+  coverImageUrl?: string;
   source: 'synth' | 'local';
   url?: string;
 }

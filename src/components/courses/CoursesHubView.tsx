@@ -8,13 +8,13 @@ import {
   Monitor,
   Scissors,
   Smartphone,
-  UserCheck,
 } from 'lucide-react';
 import { COURSES } from '../../data/courses';
 import { computeCourseStats } from '../../lib/courseLogic';
 import { useCourseStore } from '../../store/useCourseStore';
 import { useLingoStore } from '../../store/useLingoStore';
 import type { CourseId, CourseMeta } from '../../types/courses';
+import { Avatar } from '../Avatar';
 import { CourseAuthModal } from './CourseAuthModal';
 
 interface CoursesHubViewProps {
@@ -23,11 +23,33 @@ interface CoursesHubViewProps {
 }
 
 function renderCourseIcon(name: CourseMeta['iconName']) {
-  const cls = 'w-6 h-6 text-white';
-  if (name === 'languages') return <Languages className={cls} />;
-  if (name === 'scissors') return <Scissors className={cls} />;
-  if (name === 'smartphone') return <Smartphone className={cls} />;
-  return <Monitor className={cls} />;
+  const cls = 'w-6 h-6 text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]';
+  if (name === 'languages') {
+    return (
+      <div className="w-12 h-12 rounded-[16px] bg-gradient-to-br from-[#38BDF8] to-[#2563EB] shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_8px_18px_rgba(37,99,235,0.35)] flex items-center justify-center shrink-0">
+        <Languages className={cls} />
+      </div>
+    );
+  }
+  if (name === 'scissors') {
+    return (
+      <div className="w-12 h-12 rounded-[16px] bg-gradient-to-br from-[#F43F5E] to-[#9333EA] shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_8px_18px_rgba(147,51,234,0.35)] flex items-center justify-center shrink-0">
+        <Scissors className={cls} />
+      </div>
+    );
+  }
+  if (name === 'smartphone') {
+    return (
+      <div className="w-12 h-12 rounded-[16px] bg-gradient-to-br from-[#F59E0B] to-[#EA580C] shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_8px_18px_rgba(234,88,12,0.35)] flex items-center justify-center shrink-0">
+        <Smartphone className={cls} />
+      </div>
+    );
+  }
+  return (
+    <div className="w-12 h-12 rounded-[16px] bg-gradient-to-br from-[#10B981] to-[#059669] shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_8px_18px_rgba(5,150,105,0.35)] flex items-center justify-center shrink-0">
+      <Monitor className={cls} />
+    </div>
+  );
 }
 
 export const CoursesHubView: React.FC<CoursesHubViewProps> = ({
@@ -61,9 +83,9 @@ export const CoursesHubView: React.FC<CoursesHubViewProps> = ({
           <button
             type="button"
             onClick={() => setAuthOpen(true)}
-            className="min-h-[44px] px-3.5 rounded-full ios-glass-subtle text-xs font-semibold text-white flex items-center gap-1.5 hover:bg-white/15 active:scale-[0.97] transition cursor-pointer"
+            className="min-h-[44px] pl-1.5 pr-3.5 rounded-full ios-glass-subtle text-xs font-semibold text-white flex items-center gap-2 hover:bg-white/15 active:scale-[0.97] transition cursor-pointer"
           >
-            <UserCheck className="w-4 h-4" />
+            <Avatar src={user.avatar} name={user.name} sizeClass="w-8 h-8" />
             <span className="max-w-[96px] truncate">{user.name}</span>
           </button>
 
@@ -126,9 +148,7 @@ export const CoursesHubView: React.FC<CoursesHubViewProps> = ({
               }`}
             >
               <div className="flex items-start gap-3.5">
-                <div className="w-12 h-12 rounded-2xl ios-glass-subtle flex items-center justify-center shrink-0">
-                  {renderCourseIcon(course.iconName)}
-                </div>
+                {renderCourseIcon(course.iconName)}
 
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">

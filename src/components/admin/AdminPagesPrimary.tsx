@@ -14,6 +14,7 @@ import {
 import {
   Award,
   Ban,
+  Camera,
   CheckCircle2,
   Coins,
   Download,
@@ -24,6 +25,8 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { PRESET_AVATARS } from '../../data/mock';
+import { Avatar } from '../Avatar';
 import { adminFetch } from './adminApi';
 
 interface Props {
@@ -52,6 +55,7 @@ export const AdminDashboardPage: React.FC<Props> = ({ token, onlineCount }) => {
           ttsRequestsMonth: number;
           ttsCacheHits: number;
           onlineNow: number;
+          newLeadsCount?: number;
         };
         series: Array<{ date: string; plays: number; xp: number; activeUsers: number }>;
         recentActivity: Array<{
@@ -81,6 +85,7 @@ export const AdminDashboardPage: React.FC<Props> = ({ token, onlineCount }) => {
   const cards = [
     { label: 'Jami foydalanuvchilar', value: k.totalUsers, sub: `DAU: ${k.dau} · WAU: ${k.wau}`, accent: 'text-white' },
     { label: 'Hozir onlayn', value: Math.max(onlineCount, k.onlineNow), sub: `MAU: ${k.mau}`, accent: 'text-[#C8F53A]' },
+    { label: '📞 Yangi arizalar', value: k.newLeadsCount ?? 0, sub: 'Kirish oynasidan kelgan', accent: 'text-[#C8F53A]' },
     { label: 'Retention (D1 / D7 / D30)', value: `${k.d1Retention}% / ${k.d7Retention}%`, sub: `D30: ${k.d30Retention}%`, accent: 'text-[#38BDF8]' },
     { label: "Jami o'yinlar & Aniqlik", value: `${k.totalGames}`, sub: `O'rtacha aniqlik: ${k.avgAccuracy}%`, accent: 'text-[#FB923C]' },
   ];
@@ -108,7 +113,7 @@ export const AdminDashboardPage: React.FC<Props> = ({ token, onlineCount }) => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
         {cards.map((c) => (
           <div key={c.label} className="bg-[#1E2029] border border-white/[0.06] rounded-2xl p-4 space-y-1.5">
             <div className="text-xs font-semibold text-[#9CA3AF]">{c.label}</div>
@@ -364,6 +369,7 @@ export const AdminUsersPage: React.FC<Props> = ({ token, adminRole }) => {
         items: Array<{
           id: string;
           name: string;
+          avatar?: string;
           telegramId: string;
           level: string;
           xp: number;
@@ -388,6 +394,7 @@ export const AdminUsersPage: React.FC<Props> = ({ token, adminRole }) => {
         user: {
           id: string;
           name: string;
+          avatar?: string;
           telegramId: string;
           username?: string;
           xp: number;
@@ -474,6 +481,27 @@ export const AdminUsersPage: React.FC<Props> = ({ token, adminRole }) => {
     },
   });
 
+  const avatarMut = useMutation({
+    mutationFn: (payload: { avatarUrl?: string; base64Data?: string }) =>
+      adminFetch(`/api/admin/users/${selectedUserId}/avatar`, token, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => {
+      setFeedback('Foydalanuvchi rasmi yangilandi ✅');
+      refreshAll();
+    },
+  });
+
+  const handleUploadUserAvatar = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      avatarMut.mutate({ base64Data: String(reader.result || '') });
+    };
+    reader.readAsDataURL(file);
+  };
+
   return (
     <div className="space-y-5">
       <div>
@@ -545,15 +573,20 @@ export const AdminUsersPage: React.FC<Props> = ({ token, adminRole }) => {
                   }`}
                 >
                   <td className="p-3.5">
-                    <div className="font-bold text-white flex items-center gap-1.5">
-                      <span>{u.name}</span>
-                      {u.adminRole && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#C8F53A]/20 text-[#C8F53A] text-[10px] font-bold">
-                          {u.adminRole}
-                        </span>
-                      )}
+                    <div className="flex items-center gap-2.5">
+                      <Avatar src={u.avatar} name={u.name} sizeClass="w-8 h-8" />
+                      <div className="min-w-0">
+                        <div className="font-bold text-white flex items-center gap-1.5">
+                          <span className="truncate">{u.name}</span>
+                          {u.adminRole && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#C8F53A]/20 text-[#C8F53A] text-[10px] font-bold">
+                              {u.adminRole}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#9CA3AF] font-mono-nums">ID: {u.telegramId}</div>
+                      </div>
                     </div>
-                    <div className="text-[11px] text-[#9CA3AF] font-mono-nums">ID: {u.telegramId}</div>
                   </td>
                   <td className="p-3.5 text-white">{u.level}</td>
                   <td className="p-3.5 font-mono-nums font-bold text-[#C8F53A]">{u.xp}</td>
@@ -579,14 +612,21 @@ export const AdminUsersPage: React.FC<Props> = ({ token, adminRole }) => {
           ) : (
             <>
               <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h3 className="text-base font-extrabold text-white truncate">
-                    {detailQuery.data.user.name}
-                  </h3>
-                  <p className="text-xs text-[#9CA3AF] font-mono-nums">
-                    ID: {detailQuery.data.user.telegramId} · {detailQuery.data.user.xp} XP ·{' '}
-                    {detailQuery.data.coursePassedCount || 0} kurs darsi
-                  </p>
+                <div className="flex items-center gap-3 min-w-0">
+                  <Avatar
+                    src={detailQuery.data.user.avatar}
+                    name={detailQuery.data.user.name}
+                    sizeClass="w-12 h-12"
+                  />
+                  <div className="min-w-0">
+                    <h3 className="text-base font-extrabold text-white truncate">
+                      {detailQuery.data.user.name}
+                    </h3>
+                    <p className="text-xs text-[#9CA3AF] font-mono-nums truncate">
+                      ID: {detailQuery.data.user.telegramId} · {detailQuery.data.user.xp} XP ·{' '}
+                      {detailQuery.data.coursePassedCount || 0} dars
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -601,6 +641,39 @@ export const AdminUsersPage: React.FC<Props> = ({ token, adminRole }) => {
                   <span>{detailQuery.data.user.isBanned ? 'Ochish' : 'Bloklash'}</span>
                 </button>
               </div>
+
+              {adminRole !== 'moderator' && (
+                <div className="bg-[#14151C] p-3 rounded-xl border border-white/[0.04] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white">Profil rasmi</span>
+                    <label className="px-2.5 py-1.5 rounded-lg bg-[#2A2B35] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer hover:bg-[#353744]">
+                      <Camera className="w-3.5 h-3.5 text-[#C8F53A]" />
+                      <span>Rasm yuklash</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) => handleUploadUserAvatar(e.target.files?.[0])}
+                      />
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {PRESET_AVATARS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => avatarMut.mutate({ avatarUrl: p.url })}
+                        aria-label={`${p.label} rasmini qo'yish`}
+                        className={`rounded-full p-0.5 cursor-pointer ${
+                          detailQuery.data.user.avatar === p.url ? 'ring-2 ring-[#C8F53A]' : 'opacity-75 hover:opacity-100'
+                        }`}
+                      >
+                        <Avatar src={p.url} name={p.label} sizeClass="w-8 h-8" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {adminRole === 'owner' && (
                 <button

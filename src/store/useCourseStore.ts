@@ -282,6 +282,13 @@ export const useCourseStore = create<CourseState>()(
     }),
     {
       name: 'lingo-courses-store',
+      version: 2,
+      migrate: (persisted, version) => {
+        if (version < 2) {
+          return { ownerId: null, progressByKey: {}, attempts: [] } as unknown as CourseState;
+        }
+        return persisted as CourseState;
+      },
       partialize: (state) => ({
         ownerId: state.ownerId,
         progressByKey: state.progressByKey,

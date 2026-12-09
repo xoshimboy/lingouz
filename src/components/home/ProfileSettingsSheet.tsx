@@ -8,7 +8,9 @@ import {
   ShieldCheck,
   Copy,
   Check,
+  Camera,
 } from 'lucide-react';
+import { PRESET_AVATARS } from '../../data/mock';
 import { useLingoStore } from '../../store/useLingoStore';
 import { Avatar } from '../Avatar';
 import { BottomSheet } from '../BottomSheet';
@@ -42,20 +44,91 @@ export const ProfileSettingsSheet: React.FC<ProfileSettingsSheetProps> = ({
   const setSfxEnabled = useLingoStore((s) => s.setSfxEnabled);
   const setSfxVolume = useLingoStore((s) => s.setSfxVolume);
   const updateUserName = useLingoStore((s) => s.updateUserName);
+  const updateUserAvatar = useLingoStore((s) => s.updateUserAvatar);
+  const token = useLingoStore((s) => s.serverMeta.token);
   const resetStats = useLingoStore((s) => s.resetStats);
 
   const [nameInput, setNameInput] = useState(user.name);
   const [confirmReset, setConfirmReset] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
   const [copiedUid, setCopiedUid] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarStatus, setAvatarStatus] = useState('');
 
-  const displayUid = user.telegramId || user.id || 'user-azizbek';
+  const displayUid = user.telegramId || user.id || '100001';
 
   const handleSaveName = (e: React.FormEvent) => {
     e.preventDefault();
     if (nameInput.trim()) {
       updateUserName(nameInput.trim());
     }
+  };
+
+  const handleSelectPresetAvatar = async (url: string) => {
+    setAvatarStatus('');
+    updateUserAvatar(url);
+    if (!token) return;
+    setAvatarBusy(true);
+    try {
+      const res = await fetch('/api/auth/avatar', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ presetUrl: url }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.avatar) updateUserAvatar(data.avatar);
+      }
+    } catch {
+      // keep optimistic portrait
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleUploadAvatar = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 2_500_000) {
+      setAvatarStatus('Rasm hajmi 2.5 MB dan oshmasligi kerak');
+      return;
+    }
+    setAvatarStatus('');
+    setAvatarBusy(true);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || '');
+      if (!token) {
+        updateUserAvatar(dataUrl);
+        setAvatarStatus('Profil rasmi yangilandi');
+        setAvatarBusy(false);
+        return;
+      }
+      try {
+        const res = await fetch('/api/auth/avatar', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ fileName: file.name, base64Data: dataUrl }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setAvatarStatus(data?.error || 'Rasm yuklanmadi');
+        } else if (data?.avatar) {
+          updateUserAvatar(data.avatar);
+          setAvatarStatus('Profil rasmi saqlandi');
+        }
+      } catch {
+        setAvatarStatus('Serverga yuklashda xatolik');
+      } finally {
+        setAvatarBusy(false);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleReset = () => {
@@ -130,6 +203,46 @@ export const ProfileSettingsSheet: React.FC<ProfileSettingsSheetProps> = ({
               {copiedUid ? <Check className="w-3 h-3 text-[#C8F53A]" /> : <Copy className="w-3 h-3" />}
               <span>{copiedUid ? 'Nusxalandi' : 'ID nusxa'}</span>
             </button>
+          </div>
+
+          {/* Profil rasmini tanlash yoki yuklash */}
+          <div className="pt-2 border-t border-white/[0.06] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#9CA3AF]">Profil rasmi</span>
+              <label className="px-3 py-1.5 rounded-xl bg-[#2A2B35] hover:bg-[#353744] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition">
+                <Camera className="w-3.5 h-3.5 text-[#C8F53A]" />
+                <span>{avatarBusy ? 'Yuklanmoqda...' : 'Rasm yuklash'}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => handleUploadAvatar(e.target.files?.[0])}
+                />
+              </label>
+            </div>
+            <div className="flex items-center gap-2.5">
+              {PRESET_AVATARS.map((preset) => {
+                const selected = user.avatar === preset.url;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleSelectPresetAvatar(preset.url)}
+                    aria-label={`${preset.label} rasmini tanlash`}
+                    className={`relative rounded-full p-0.5 transition cursor-pointer ${
+                      selected
+                        ? 'ring-2 ring-[#C8F53A] scale-105'
+                        : 'opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <Avatar src={preset.url} name={preset.label} sizeClass="w-11 h-11" />
+                  </button>
+                );
+              })}
+            </div>
+            {avatarStatus && (
+              <div className="text-[11px] font-semibold text-[#C8F53A]">{avatarStatus}</div>
+            )}
           </div>
         </div>
 

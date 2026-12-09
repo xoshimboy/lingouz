@@ -33,21 +33,21 @@ export const AudioProvider: React.FC<AudioProviderProps> = ({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [hasInteracted, setHasInteracted] = useState(false);
 
-  // Discover optional local /public/music/*.mp3 tracks
-  useEffect(() => {
-    let active = true;
+  const refreshMusicTracks = React.useCallback(() => {
     fetch('/api/music/tracks')
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { tracks?: MusicTrackMeta[] } | null) => {
-        if (!active || !data?.tracks) return;
+        if (!data?.tracks) return;
         setLocalMusicTracks(data.tracks);
         musicEngine.setLocalTracks(data.tracks);
       })
       .catch(() => {});
-    return () => {
-      active = false;
-    };
   }, [setLocalMusicTracks]);
+
+  // Discover uploaded & local music tracks on mount and when opening player
+  useEffect(() => {
+    refreshMusicTracks();
+  }, [refreshMusicTracks, sheetOpen]);
 
   // Sync volume & game state
   useEffect(() => {
