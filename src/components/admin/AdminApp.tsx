@@ -10,7 +10,6 @@ import {
   Megaphone,
   Menu,
   Music,
-  PhoneCall,
   Settings,
   ShieldCheck,
   Trophy,
@@ -18,10 +17,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { getTelegramWebApp } from '../../lib/telegram';
-import { useLingoStore } from '../../store/useLingoStore';
 import { adminFetch, type AdminPageId, type AdminSession } from './adminApi';
-import { AdminLeadsPage } from './AdminLeadsPage';
 import {
   AdminDashboardPage,
   AdminGamesAnalyticsPage,
@@ -43,7 +39,6 @@ interface AdminAppProps {
 
 const NAV_ITEMS: Array<{ id: AdminPageId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'leads', label: '📞 Arizalar', icon: PhoneCall },
   { id: 'leaderboard', label: 'Haftalik reyting', icon: Trophy },
   { id: 'users', label: 'Foydalanuvchilar', icon: Users },
   { id: 'games', label: "O'yinlar analitikasi", icon: Gamepad2 },
@@ -56,9 +51,6 @@ const NAV_ITEMS: Array<{ id: AdminPageId; label: string; icon: React.ComponentTy
 ];
 
 export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
-  const currentUser = useLingoStore((s) => s.user);
-  const currentUserToken = useLingoStore((s) => s.serverMeta.token);
-
   // Store Admin JWT strictly in React state (never localStorage)
   const [session, setSession] = useState<AdminSession | null>(null);
   const [needsBootstrap, setNeedsBootstrap] = useState<boolean | null>(null);
@@ -66,14 +58,6 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [onlineCount, setOnlineCount] = useState(0);
 
-  const initialUid =
-    (typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('uid')) ||
-    currentUser.telegramId ||
-    '';
-
-  const [nameInput, setNameInput] = useState('');
-  const [userIdInput, setUserIdInput] = useState(initialUid);
   const [passcodeInput, setPasscodeInput] = useState('');
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
@@ -109,9 +93,7 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
       const res = await adminFetch<AdminSession>('/api/admin/bootstrap', null, {
         method: 'POST',
         body: JSON.stringify({
-          name: nameInput.trim(),
           passcode: passcodeInput,
-          telegramId: userIdInput.trim() || undefined,
         }),
       });
       setSession(res);
@@ -132,65 +114,19 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
       const res = await adminFetch<AdminSession>('/api/admin/login', null, {
         method: 'POST',
         body: JSON.stringify({
-          userId: userIdInput.trim() || undefined,
           passcode: passcodeInput,
         }),
       });
       setSession(res);
       setPasscodeInput('');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Kirish rad etildi');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleUserIdTokenLogin = async () => {
-    if (!currentUserToken) {
-      setAuthError("Avval ilova hisobingiz faol bo'lishi kerak");
-      return;
-    }
-    setAuthError('');
-    setAuthBusy(true);
-    try {
-      const res = await adminFetch<AdminSession>('/api/admin/login', null, {
-        method: 'POST',
-        body: JSON.stringify({
-          userToken: currentUserToken,
-          userId: userIdInput.trim() || currentUser.telegramId || currentUser.id,
-        }),
-      });
-      setSession(res);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'User ID bilan kirish rad etildi');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleTelegramLogin = async () => {
-    const tg = getTelegramWebApp();
-    if (!tg?.initData) {
-      setAuthError("Telegram ilovasi ichidan ochilmagan");
-      return;
-    }
-    setAuthError('');
-    setAuthBusy(true);
-    try {
-      const res = await adminFetch<AdminSession>('/api/admin/login', null, {
-        method: 'POST',
-        body: JSON.stringify({ initData: tg.initData }),
-      });
-      setSession(res);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Telegram admin huquqi topilmadi');
+      setAuthError(err instanceof Error ? err.message : 'Parol noto‘g‘ri');
     } finally {
       setAuthBusy(false);
     }
   };
 
   if (!session) {
-    const currentUid = currentUser.telegramId || currentUser.id || '';
     return (
       <div className="min-h-screen bg-[#14151C] text-white flex items-center justify-center p-5">
         <div className="w-full max-w-md bg-[#1E2029] border border-white/[0.08] rounded-3xl p-6 space-y-5 shadow-2xl">
@@ -203,8 +139,8 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
                 <h1 className="text-lg font-extrabold text-white">LingoUZ Admin</h1>
                 <p className="text-xs text-[#9CA3AF]">
                   {needsBootstrap
-                    ? 'Birinchi Bosh admin hisobini yaratish'
-                    : 'User ID yoki parol bilan kirish'}
+                    ? 'Admin parolini yarating'
+                    : 'Kirish uchun parolni kiriting'}
                 </p>
               </div>
             </div>
@@ -227,32 +163,6 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
           {needsBootstrap ? (
             <form onSubmit={handleBootstrap} className="space-y-3">
               <div>
-                <label htmlFor="adm-name" className="block text-xs text-[#9CA3AF] mb-1">
-                  Admin ismi
-                </label>
-                <input
-                  id="adm-name"
-                  required
-                  minLength={2}
-                  value={nameInput}
-                  onChange={(e) => setNameInput(e.target.value)}
-                  placeholder="Masalan: Bosh Admin"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#14151C] border border-white/10 text-sm text-white"
-                />
-              </div>
-              <div>
-                <label htmlFor="adm-uid-boot" className="block text-xs text-[#9CA3AF] mb-1">
-                  Admin User ID / Telegram ID (ixtiyoriy)
-                </label>
-                <input
-                  id="adm-uid-boot"
-                  value={userIdInput}
-                  onChange={(e) => setUserIdInput(e.target.value)}
-                  placeholder="Masalan: 100001"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#14151C] border border-white/10 text-sm text-white font-mono-nums"
-                />
-              </div>
-              <div>
                 <label htmlFor="adm-pass-boot" className="block text-xs text-[#9CA3AF] mb-1">
                   Admin paroli (kamida 8 belgi)
                 </label>
@@ -264,7 +174,7 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
                   value={passcodeInput}
                   onChange={(e) => setPasscodeInput(e.target.value)}
                   placeholder="Kamida 8 belgili maxfiy parol"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#14151C] border border-white/10 text-sm text-white"
+                  className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#14151C] border border-white/10 text-sm text-white"
                 />
               </div>
               <button
@@ -272,83 +182,33 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
                 disabled={authBusy}
                 className="w-full min-h-[46px] rounded-full bg-[#C8F53A] text-[#14151C] font-extrabold text-sm cursor-pointer disabled:opacity-50"
               >
-                {authBusy ? 'Yaratilmoqda...' : 'Admin hisobni yaratish va kirish'}
+                {authBusy ? 'Saqlanmoqda...' : 'Parolni saqlash va kirish'}
               </button>
             </form>
           ) : (
-            <div className="space-y-3">
-              {currentUserToken && currentUid && currentUser.isAdmin ? (
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={handleUserIdTokenLogin}
-                  className="w-full min-h-[46px] rounded-full bg-[#C8F53A] text-[#14151C] font-extrabold text-xs sm:text-sm cursor-pointer disabled:opacity-50"
-                >
-                  User ID ({currentUid}) bilan tezkor kirish
-                </button>
-              ) : (
-                currentUid && (
-                  <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#14151C] border border-white/10 text-xs">
-                    <span className="text-[#9CA3AF]">
-                      Joriy User ID: <strong className="text-white font-mono-nums">{currentUid}</strong>
-                    </span>
-                    {currentUserToken && (
-                      <button
-                        type="button"
-                        disabled={authBusy}
-                        onClick={handleUserIdTokenLogin}
-                        className="px-2.5 py-1 rounded-lg bg-white/10 text-white font-semibold hover:bg-white/20 cursor-pointer"
-                      >
-                        Tekshirish
-                      </button>
-                    )}
-                  </div>
-                )
-              )}
-
-              <form onSubmit={handleLogin} className="space-y-3 pt-1">
-                <div>
-                  <label htmlFor="adm-uid-login" className="block text-xs text-[#9CA3AF] mb-1">
-                    Admin User ID / Telegram ID (ixtiyoriy)
-                  </label>
-                  <input
-                    id="adm-uid-login"
-                    value={userIdInput}
-                    onChange={(e) => setUserIdInput(e.target.value)}
-                    placeholder="Masalan: 100001"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#14151C] border border-white/10 text-sm text-white font-mono-nums"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="adm-pass-login" className="block text-xs text-[#9CA3AF] mb-1">
-                    Admin paroli
-                  </label>
-                  <input
-                    id="adm-pass-login"
-                    type="password"
-                    required
-                    value={passcodeInput}
-                    onChange={(e) => setPasscodeInput(e.target.value)}
-                    placeholder="Parolni kiriting"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#14151C] border border-white/10 text-sm text-white"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={authBusy}
-                  className="w-full min-h-[46px] rounded-full bg-white text-[#14151C] font-extrabold text-sm cursor-pointer disabled:opacity-50"
-                >
-                  {authBusy ? 'Tekshirilmoqda...' : 'Parol bilan kirish'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleTelegramLogin}
-                  className="w-full min-h-[44px] rounded-full bg-[#2A2B35] text-white text-xs font-bold cursor-pointer"
-                >
-                  Telegram Mini App orqali kirish
-                </button>
-              </form>
-            </div>
+            <form onSubmit={handleLogin} className="space-y-3">
+              <div>
+                <label htmlFor="adm-pass-login" className="block text-xs text-[#9CA3AF] mb-1">
+                  Admin paroli
+                </label>
+                <input
+                  id="adm-pass-login"
+                  type="password"
+                  required
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  placeholder="Parolni kiriting"
+                  className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#14151C] border border-white/10 text-sm text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full min-h-[46px] rounded-full bg-[#C8F53A] text-[#14151C] font-extrabold text-sm cursor-pointer disabled:opacity-50"
+              >
+                {authBusy ? 'Tekshirilmoqda...' : 'Kirish'}
+              </button>
+            </form>
           )}
         </div>
       </div>
@@ -502,9 +362,6 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onBackToApp }) => {
               onlineCount={onlineCount}
               adminRole={session.admin.role}
             />
-          )}
-          {page === 'leads' && (
-            <AdminLeadsPage token={session.token} adminRole={session.admin.role} />
           )}
           {page === 'leaderboard' && (
             <AdminLeaderboardPage

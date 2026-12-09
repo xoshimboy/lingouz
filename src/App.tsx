@@ -21,6 +21,7 @@ import { getGameById } from './games/gamesRegistry';
 import {
   authenticateMiniApp,
   connectMiniAppWebSocket,
+  fetchGameImages,
   fetchSoundConfig,
 } from './lib/apiClient';
 import { ONBOARDING_STORAGE_KEY } from './lib/onboarding';
@@ -110,6 +111,7 @@ export default function App() {
     const tg = initTelegramMiniApp();
     let active = true;
     void fetchSoundConfig();
+    void fetchGameImages();
     void authenticateMiniApp(tg.initData, tg.referralCode).then((jwt) => {
       if (active && jwt) {
         void soundManager.preloadCommonVoices();

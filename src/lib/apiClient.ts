@@ -57,6 +57,19 @@ export async function fetchSoundConfig(): Promise<void> {
   }
 }
 
+export async function fetchGameImages(): Promise<void> {
+  try {
+    const res = await fetch('/api/games/images');
+    if (!res.ok) return;
+    const data = (await res.json()) as { gameImages?: Partial<Record<GameId, string>> };
+    if (data?.gameImages && typeof data.gameImages === 'object') {
+      useLingoStore.getState().setGameImages(data.gameImages);
+    }
+  } catch {
+    // Offline fallback
+  }
+}
+
 export async function startGameSession(
   token: string | null,
   payload: { gameId: GameId; difficulty: Difficulty; isDailyBonus: boolean }
@@ -154,6 +167,8 @@ export function connectMiniAppWebSocket(token: string | null): () => void {
           } else if (msg?.type === 'tts:assets' && Array.isArray(msg.assets)) {
             soundManager.setAssetConfigs(msg.assets);
             useLingoStore.getState().setSoundAssets(msg.assets);
+          } else if (msg?.type === 'games:images' && msg.gameImages && typeof msg.gameImages === 'object') {
+            useLingoStore.getState().setGameImages(msg.gameImages as Partial<Record<GameId, string>>);
           }
         } catch {
           // Ignore malformed message

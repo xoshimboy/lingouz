@@ -3,10 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowLeft, Check, ChevronRight } from 'lucide-react';
 import {
   ALL_TOPICS_OPTION,
-  formatUzPhoneDisplay,
   getTopicsForCourses,
-  isValidUzPhone,
-  normalizeUzPhone,
   ONBOARDING_COURSES,
   ONBOARDING_STORAGE_KEY,
 } from '../../lib/onboarding';
@@ -15,36 +12,15 @@ interface OnboardingOverlayProps {
   onComplete: () => void;
 }
 
-type Stage = 1 | 2 | 3 | 4 | 'success' | 5;
+type Stage = 1 | 2 | 3 | 'success' | 4;
 
 const LOGO_CHARS = ['L', 'i', 'n', 'g', 'o', 'z', ' ', 'u', 'z'];
-
-function getOrCreateDeviceId(): string {
-  try {
-    const key = 'lingoz-device-id';
-    let val = localStorage.getItem(key);
-    if (!val) {
-      val = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-      localStorage.setItem(key, val);
-    }
-    return val;
-  } catch {
-    return 'dev-anon';
-  }
-}
 
 export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete }) => {
   const prefersReduced = Boolean(useReducedMotion());
   const [stage, setStage] = useState<Stage>(1);
   const [selectedCourses, setSelectedCourses] = useState<string[]>([]);
   const [selectedTopics, setSelectedTopics] = useState<string[]>([]);
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('+998 ');
-  const [phoneTouched, setPhoneTouched] = useState(false);
-  const [consent, setConsent] = useState(false);
-  const [honeypot, setHoneypot] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
 
   const availableTopics = useMemo(
     () => getTopicsForCourses(selectedCourses),
@@ -65,17 +41,17 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete
     return () => window.clearTimeout(timer);
   }, [stage, prefersReduced]);
 
-  // Stage 4 success -> Stage 5 dissolve -> complete
+  // Success checkmark -> Stage 4 dissolve -> complete
   useEffect(() => {
     if (stage !== 'success') return;
     const timer = window.setTimeout(() => {
-      setStage(5);
-    }, prefersReduced ? 800 : 1400);
+      setStage(4);
+    }, prefersReduced ? 700 : 1200);
     return () => window.clearTimeout(timer);
   }, [stage, prefersReduced]);
 
   useEffect(() => {
-    if (stage !== 5) return;
+    if (stage !== 4) return;
     const timer = window.setTimeout(() => {
       try {
         localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
@@ -83,13 +59,12 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete
         // ignore storage errors
       }
       onComplete();
-    }, prefersReduced ? 120 : 540);
+    }, prefersReduced ? 120 : 520);
     return () => window.clearTimeout(timer);
   }, [stage, prefersReduced, onComplete]);
 
-  // Keyboard Escape skips cleanly if user prefers
   const handleSkipOrFinish = () => {
-    setStage(5);
+    setStage(4);
   };
 
   const handleToggleCourse = (label: string) => {
@@ -116,75 +91,11 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete
     }
   };
 
-  const handlePhoneChange = (rawValue: string) => {
-    setErrorMsg('');
-    const formatted = formatUzPhoneDisplay(rawValue);
-    setPhone(formatted);
-  };
-
-  const phoneValid = isValidUzPhone(phone);
-  const digitsCount = phone.replace(/\D/g, '').replace(/^998/, '').length;
-  const showFormatWarning = (phoneTouched || digitsCount >= 9) && digitsCount > 0 && !phoneValid;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPhoneTouched(true);
-    setErrorMsg('');
-
-    const normalized = normalizeUzPhone(phone);
-    if (!normalized) {
-      setErrorMsg("Iltimos, O'zbekiston raqamini to'g'ri kiriting (+998 XX XXX XX XX)");
-      return;
-    }
-    if (!consent) {
-      setErrorMsg("Davom etish uchun rozilik belgisini qo'ying");
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const res = await fetch('/api/leads', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-device-id': getOrCreateDeviceId(),
-        },
-        body: JSON.stringify({
-          name: name.trim().slice(0, 60),
-          phone: normalized,
-          interested_courses: selectedCourses,
-          interested_topics: selectedTopics,
-          consent: true,
-          honeypot,
-        }),
-      });
-
-      if (!res.ok) {
-        let serverError = "Qayta urinib ko'ring";
-        try {
-          const data = (await res.json()) as { error?: string };
-          if (data?.error) serverError = data.error;
-        } catch {
-          // ignore
-        }
-        setErrorMsg(serverError);
-        return;
-      }
-
-      setStage('success');
-    } catch {
-      setErrorMsg("Qayta urinib ko'ring");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const progressIndex = stage === 1 ? 1 : stage === 2 ? 2 : stage === 3 ? 3 : 4;
+  const progressIndex = stage === 1 ? 1 : stage === 2 ? 2 : 3;
 
   const handleBack = () => {
     if (stage === 2) setStage(1);
     else if (stage === 3) setStage(2);
-    else if (stage === 4) setStage(3);
   };
 
   return (
@@ -194,16 +105,16 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete
       aria-label="LingoUZ kirish oynasi"
       initial={{ opacity: 1 }}
       animate={
-        stage === 5
+        stage === 4
           ? prefersReduced
             ? { opacity: 0 }
             : { opacity: 0, scale: 1.05, filter: 'blur(18px)' }
           : { opacity: 1, scale: 1, filter: 'blur(0px)' }
       }
-      transition={{ duration: prefersReduced ? 0.12 : 0.52, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: prefersReduced ? 0.12 : 0.5, ease: [0.22, 1, 0.36, 1] }}
       className="fixed inset-0 z-[100] ios-glass-canvas text-white flex flex-col justify-between overflow-y-auto overflow-x-hidden select-none"
     >
-      {/* Floating Monochrome Frosted Glass Shapes (GPU transform only, lightweight) */}
+      {/* Floating Monochrome Frosted Glass Shapes */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
         <motion.div
           animate={
@@ -233,7 +144,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete
       {/* Top Navigation & Progress Header */}
       <header className="relative z-20 w-full max-w-[520px] mx-auto px-4 pt-5 pb-2 flex items-center justify-between gap-3">
         <div className="w-24 flex justify-start">
-          {stage === 2 || stage === 3 || stage === 4 ? (
+          {stage === 2 || stage === 3 ? (
             <button
               type="button"
               onClick={handleBack}
@@ -248,18 +159,18 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete
           )}
         </div>
 
-        {/* 4 Progress Dots */}
+        {/* 3 Progress Dots */}
         <div
           className="flex items-center gap-2"
           role="progressbar"
           aria-valuemin={1}
-          aria-valuemax={4}
+          aria-valuemax={3}
           aria-valuenow={progressIndex}
-          aria-label={`Kirish bosqichi ${progressIndex} / 4`}
+          aria-label={`Kirish bosqichi ${progressIndex} / 3`}
         >
-          {[1, 2, 3, 4].map((stepNum) => {
+          {[1, 2, 3].map((stepNum) => {
             const active = progressIndex === stepNum;
-            const passed = progressIndex > stepNum || stage === 'success' || stage === 5;
+            const passed = progressIndex > stepNum || stage === 'success' || stage === 4;
             return (
               <span
                 key={stepNum}
@@ -437,10 +348,10 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete
           {stage === 3 && (
             <motion.section
               key="stage-3"
-              initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 18 }}
+              initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -14 }}
-              transition={{ duration: prefersReduced ? 0.12 : 0.3 }}
+              exit={{ opacity: 0, transition: { duration: 0.14 } }}
+              transition={{ duration: prefersReduced ? 0.12 : 0.24 }}
               className="space-y-6"
             >
               <div className="space-y-2 text-center">
@@ -453,7 +364,6 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete
               </div>
 
               <div className="space-y-3">
-                {/* "Hammasi qiziq" highlight card */}
                 <button
                   type="button"
                   onClick={handleToggleAllTopics}
@@ -476,7 +386,6 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete
                   </span>
                 </button>
 
-                {/* Individual Topic Frosted Chips */}
                 <div className="flex flex-wrap gap-2.5">
                   {availableTopics.map((topic) => {
                     const active = selectedTopics.includes(topic);
@@ -505,156 +414,23 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete
               <button
                 type="button"
                 disabled={selectedTopics.length === 0}
-                onClick={() => setStage(4)}
-                aria-label="Davom etish"
+                onClick={() => setStage('success')}
+                aria-label="O'rganishni boshlash"
                 className="w-full min-h-[52px] rounded-full bg-white text-black font-extrabold text-sm sm:text-base shadow-[0_10px_30px_rgba(255,255,255,0.22)] hover:bg-white/95 active:scale-[0.98] disabled:opacity-35 disabled:shadow-none disabled:cursor-not-allowed transition cursor-pointer"
               >
-                Davom etish
+                O&apos;rganishni boshlash
               </button>
             </motion.section>
           )}
 
-          {/* STAGE 4: TELEFON RAQAM */}
-          {stage === 4 && (
-            <motion.section
-              key="stage-4"
-              initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -14 }}
-              transition={{ duration: prefersReduced ? 0.12 : 0.3 }}
-              className="space-y-5"
-            >
-              <div className="space-y-1.5 text-center">
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                  Siz bilan bog&apos;lanamiz
-                </h2>
-                <p className="text-sm text-white/65">
-                  Bepul maslahat va sizga mos dars rejasi uchun raqamingizni qoldiring
-                </p>
-              </div>
-
-              <form onSubmit={handleSubmit} className="ios-glass-card rounded-[28px] p-5 sm:p-6 space-y-4">
-                {/* Spam-trap honeypot hidden off-screen */}
-                <div className="absolute -left-[9999px] w-px h-px overflow-hidden" aria-hidden="true">
-                  <label htmlFor="onb-website-hp">Website</label>
-                  <input
-                    id="onb-website-hp"
-                    name="website"
-                    type="text"
-                    tabIndex={-1}
-                    autoComplete="off"
-                    value={honeypot}
-                    onChange={(e) => setHoneypot(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="onb-name" className="block text-xs font-semibold text-white/75 mb-1.5">
-                    Ismingiz (ixtiyoriy)
-                  </label>
-                  <input
-                    id="onb-name"
-                    type="text"
-                    maxLength={60}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Masalan: Azizbek"
-                    className="w-full min-h-[48px] px-4 rounded-2xl bg-white/[0.06] border border-white/20 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-white/75 transition"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="onb-phone" className="block text-xs font-semibold text-white/75 mb-1.5">
-                    Telefon raqamingiz
-                  </label>
-                  <input
-                    id="onb-phone"
-                    type="tel"
-                    inputMode="tel"
-                    autoComplete="tel"
-                    value={phone}
-                    onChange={(e) => handlePhoneChange(e.target.value)}
-                    onBlur={() => setPhoneTouched(true)}
-                    placeholder="+998 90 123 45 67"
-                    aria-invalid={showFormatWarning || Boolean(errorMsg)}
-                    className={`w-full min-h-[50px] px-4 rounded-2xl bg-white/[0.07] border text-base font-mono-nums text-white placeholder:text-white/35 focus:outline-none transition ${
-                      showFormatWarning
-                        ? 'border-rose-400/80'
-                        : phoneValid
-                        ? 'border-white/80'
-                        : 'border-white/20 focus:border-white/75'
-                    }`}
-                  />
-                  {showFormatWarning && (
-                    <p role="alert" className="mt-1.5 text-xs font-medium text-rose-300">
-                      Iltimos, O&apos;zbekiston raqamini to&apos;g&apos;ri kiriting (+998 XX XXX XX XX)
-                    </p>
-                  )}
-                </div>
-
-                <label className="flex items-start gap-3 cursor-pointer select-none pt-1">
-                  <span className="relative mt-0.5 w-5 h-5 shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={consent}
-                      onChange={(e) => {
-                        setConsent(e.target.checked);
-                        if (e.target.checked) setErrorMsg('');
-                      }}
-                      className="peer sr-only"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="w-5 h-5 rounded-md border border-white/35 bg-white/[0.08] flex items-center justify-center transition peer-focus-visible:ring-2 peer-focus-visible:ring-white/80 peer-checked:bg-white peer-checked:border-white text-black"
-                    >
-                      {consent && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                    </span>
-                  </span>
-                  <span className="text-xs leading-relaxed text-white/80">
-                    Telefon raqamimni bog&apos;lanish maqsadida qayta ishlashga roziman
-                  </span>
-                </label>
-
-                {errorMsg && !showFormatWarning && (
-                  <div
-                    role="alert"
-                    className="p-3 rounded-2xl bg-rose-500/15 border border-rose-400/40 text-xs font-semibold text-rose-200"
-                  >
-                    {errorMsg}
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={!consent || submitting}
-                  aria-label="Yuborish"
-                  className="w-full min-h-[52px] rounded-full bg-white text-black font-extrabold text-sm sm:text-base shadow-[0_10px_30px_rgba(255,255,255,0.22)] hover:bg-white/95 active:scale-[0.98] disabled:opacity-35 disabled:shadow-none disabled:cursor-not-allowed transition cursor-pointer"
-                >
-                  {submitting ? 'Yuborilmoqda...' : 'Yuborish'}
-                </button>
-              </form>
-
-              <div className="text-center">
-                <button
-                  type="button"
-                  onClick={handleSkipOrFinish}
-                  aria-label="Raqam qoldirmasdan davom etish"
-                  className="min-h-[44px] px-4 text-xs sm:text-sm font-semibold text-white/65 hover:text-white transition cursor-pointer"
-                >
-                  Raqam qoldirmasdan davom etish
-                </button>
-              </div>
-            </motion.section>
-          )}
-
-          {/* SUCCESS ANIMATION (Checkmark draws ✓) */}
+          {/* SUCCESS CHECKMARK */}
           {stage === 'success' && (
             <motion.section
               key="stage-success"
               initial={{ opacity: 0, scale: prefersReduced ? 1 : 0.94 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: prefersReduced ? 0.12 : 0.35 }}
+              transition={{ duration: prefersReduced ? 0.12 : 0.3 }}
               className="flex flex-col items-center text-center py-12 space-y-5"
             >
               <div className="w-24 h-24 rounded-full ios-glass-card flex items-center justify-center border border-white/70 shadow-[0_0_45px_rgba(255,255,255,0.25)]">
@@ -668,12 +444,12 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({ onComplete
                     strokeLinejoin="round"
                     initial={{ pathLength: prefersReduced ? 1 : 0 }}
                     animate={{ pathLength: 1 }}
-                    transition={{ duration: prefersReduced ? 0.1 : 0.55, ease: 'easeOut' }}
+                    transition={{ duration: prefersReduced ? 0.1 : 0.5, ease: 'easeOut' }}
                   />
                 </svg>
               </div>
               <h2 className="text-2xl font-extrabold text-white tracking-tight">
-                Rahmat! Tez orada bog&apos;lanamiz
+                Tayyor! O&apos;rganishni boshlaymiz
               </h2>
             </motion.section>
           )}

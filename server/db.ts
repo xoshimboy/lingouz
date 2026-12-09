@@ -202,19 +202,6 @@ export interface DbCourseTestAttempt {
   createdAt: string;
 }
 
-export interface DbLead {
-  id: string;
-  name: string;
-  phone: string;
-  interested_courses: string[];
-  interested_topics: string[];
-  consent: boolean;
-  created_at: string;
-  updated_at?: string;
-  status: 'yangi' | "bog'langan" | 'rad etilgan';
-  note: string;
-}
-
 export interface DbState {
   users: DbUser[];
   adminUsers: DbAdminUser[];
@@ -247,7 +234,7 @@ export interface DbState {
   musicTracks: DbMusicTrack[];
   courseProgress: DbCourseProgress[];
   courseTestAttempts: DbCourseTestAttempt[];
-  leads: DbLead[];
+  gameImages: Record<string, string>;
 }
 
 const DB_FILE = path.join(serverConfig.dataDir, 'lingouz-db.json');
@@ -424,7 +411,7 @@ function createSeedState(): DbState {
     musicTracks: [],
     courseProgress: [],
     courseTestAttempts: [],
-    leads: [],
+    gameImages: {},
   };
 }
 
@@ -450,8 +437,8 @@ class LocalDb {
         if (!Array.isArray(this.state.courseTestAttempts)) {
           this.state.courseTestAttempts = [];
         }
-        if (!Array.isArray(this.state.leads)) {
-          this.state.leads = [];
+        if (!this.state.gameImages || typeof this.state.gameImages !== 'object') {
+          this.state.gameImages = {};
         }
         const portraits = [
           '/avatars/avatar-aziz.jpg',

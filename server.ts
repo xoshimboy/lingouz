@@ -13,7 +13,6 @@ import authRouter from './server/routes/auth.ts';
 import coursesRouter from './server/routes/courses.ts';
 import gamesRouter from './server/routes/games.ts';
 import leaderboardRouter from './server/routes/leaderboard.ts';
-import leadsRouter from './server/routes/leads.ts';
 import musicRouter from './server/routes/music.ts';
 import ttsRouter from './server/routes/tts.ts';
 import { botManager } from './server/services/bot.ts';
@@ -82,7 +81,6 @@ async function startServer() {
   app.use('/api/courses', coursesRouter);
   app.use('/api/games', gamesRouter);
   app.use('/api/leaderboard', leaderboardRouter);
-  app.use('/api/leads', leadsRouter);
   app.use('/api/tts', ttsRouter);
   app.use('/api/music', musicRouter);
   app.use('/api/admin', adminRouter);

@@ -1,6 +1,5 @@
 export type AdminPageId =
   | 'dashboard'
-  | 'leads'
   | 'leaderboard'
   | 'users'
   | 'games'

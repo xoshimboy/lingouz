@@ -57,6 +57,10 @@ const FinishSchema = z.object({
   idempotencyKey: z.string().min(4).max(100),
 });
 
+gamesRouter.get('/images', (_req, res) => {
+  res.json({ gameImages: db.getState().gameImages || {} });
+});
+
 gamesRouter.post('/start', requireUserAuth, (req: AuthedRequest, res) => {
   const parsed = StartSchema.safeParse(req.body);
   if (!parsed.success) {

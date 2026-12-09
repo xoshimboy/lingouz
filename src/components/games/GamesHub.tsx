@@ -38,6 +38,7 @@ export const GamesHub: React.FC<GamesHubProps> = ({ onLaunchGame }) => {
   const setSelectedDifficulty = useLingoStore((s) => s.setSelectedDifficulty);
   const winterMode = useLingoStore((s) => s.winterMode);
   const winterBonusPct = useLingoStore((s) => s.serverMeta.winterBonusPct);
+  const gameImages = useLingoStore((s) => s.gameImages);
 
   const levelInfo = calculateLevel(user.xp);
   const dailyGameId = useMemo(
@@ -117,9 +118,17 @@ export const GamesHub: React.FC<GamesHubProps> = ({ onLaunchGame }) => {
             </button>
           </div>
           <div
-            className={`w-20 h-20 rounded-3xl bg-gradient-to-br ${dailyGame.gradient} border border-white/10 flex items-center justify-center shrink-0`}
+            className={`w-20 h-20 rounded-3xl overflow-hidden bg-gradient-to-br ${dailyGame.gradient} border border-white/10 flex items-center justify-center shrink-0`}
           >
-            <Emoji symbol={dailyGame.emoji} className="text-4xl" />
+            {gameImages[dailyGame.id] ? (
+              <img
+                src={gameImages[dailyGame.id]}
+                alt={dailyGame.title}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <Emoji symbol={dailyGame.emoji} className="text-4xl" />
+            )}
           </div>
         </div>
       </motion.section>
@@ -217,12 +226,28 @@ export const GamesHub: React.FC<GamesHubProps> = ({ onLaunchGame }) => {
               className="card-surface overflow-hidden text-left flex flex-col justify-between hover:border-white/15 transition cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C8F53A]"
             >
               <div
-                className={`h-24 w-full bg-gradient-to-br ${game.gradient} p-3 flex items-start justify-between relative`}
+                className={`h-24 w-full bg-gradient-to-br ${game.gradient} flex items-start justify-between relative overflow-hidden ${
+                  gameImages[game.id] ? 'p-0' : 'p-3'
+                }`}
               >
-                <Emoji symbol={game.emoji} className="text-4xl self-center mx-auto" />
+                {gameImages[game.id] ? (
+                  <>
+                    <img
+                      src={gameImages[game.id]}
+                      alt={game.title}
+                      className="w-full h-full object-cover"
+                    />
+                    <div
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#1E2029]/85 via-transparent to-black/20"
+                      aria-hidden="true"
+                    />
+                  </>
+                ) : (
+                  <Emoji symbol={game.emoji} className="text-4xl self-center mx-auto" />
+                )}
                 {game.tag && (
                   <span
-                    className={`absolute top-2.5 right-2.5 text-[10px] font-extrabold ${
+                    className={`absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-[#14151C]/70 backdrop-blur-md text-[10px] font-extrabold ${
                       game.tag === 'YANGI' ? 'text-[#C8F53A]' : 'text-[#FB923C]'
                     }`}
                   >

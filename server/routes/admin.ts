@@ -55,20 +55,20 @@ adminRouter.post('/bootstrap', loginLimiter, (req, res) => {
   }
 
   const schema = z.object({
-    name: z.string().trim().min(2).max(40),
+    name: z.string().trim().min(2).max(40).optional().default('Bosh Admin'),
     passcode: z.string().min(8).max(72),
     telegramId: z.string().trim().max(40).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: "Ism va kamida 8 belgili parol kiriting" });
+    res.status(400).json({ error: 'Kamida 8 belgili parol kiriting' });
     return;
   }
 
   const cleanUserId = parsed.data.telegramId?.trim() || undefined;
   const owner = {
     id: `adm-${Date.now()}`,
-    name: parsed.data.name,
+    name: parsed.data.name || 'Bosh Admin',
     telegramId: cleanUserId,
     role: 'owner' as const,
     passcodeHash: hashPasscode(parsed.data.passcode),
@@ -329,7 +329,6 @@ adminRouter.get('/analytics/overview', requireAdminAuth(), (req, res) => {
       ttsRequestsMonth: state.ttsUsage.requestsCount,
       ttsCacheHits: state.ttsUsage.cacheHits,
       onlineNow: realtimeHub.getOnlineCount(),
-      newLeadsCount: state.leads.filter((l) => l.status === 'yangi').length,
     },
     series,
     recentActivity: state.gameResults.slice(0, 12),
@@ -1494,125 +1493,146 @@ adminRouter.post('/bot/test', requireAdminAuth(['owner', 'admin']), async (req: 
   res.json(result);
 });
 
-// 11. Arizalar (Onboarding Leads) — STRICTLY ADMIN ONLY
-function filterLeadsList(
-  leads: ReturnType<typeof db.getState>['leads'],
-  query: Record<string, unknown>
-) {
-  const statusFilter = String(query.status || '').trim();
-  const courseFilter = String(query.course || '').trim().toLowerCase();
-  const dateFilter = String(query.date || '').trim();
-  const search = String(query.q || '').trim().toLowerCase();
+// 11. O'yinlar rasmlari boshqaruvi
+const AdminGameIdSchema = z.enum([
+  'memory-match',
+  'speed-quiz',
+  'listening-dictation',
+  'word-scramble',
+  'sentence-builder',
+  'pronunciation-coach',
+  'true-false-blitz',
+]);
 
-  return leads
-    .filter((lead) => {
-      if (statusFilter && statusFilter !== 'all' && lead.status !== statusFilter) {
-        return false;
-      }
-      if (
-        courseFilter &&
-        courseFilter !== 'all' &&
-        !lead.interested_courses.some((c) => c.toLowerCase().includes(courseFilter))
-      ) {
-        return false;
-      }
-      if (dateFilter && !lead.created_at.startsWith(dateFilter)) {
-        return false;
-      }
-      if (search) {
-        const hay = `${lead.name} ${lead.phone}`.toLowerCase();
-        if (!hay.includes(search)) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => b.created_at.localeCompare(a.created_at));
-}
-
-adminRouter.get('/leads', requireAdminAuth(), (req, res) => {
-  const state = db.getState();
-  const filtered = filterLeadsList(state.leads, req.query as Record<string, unknown>);
-  res.json({
-    leads: filtered,
-    total: state.leads.length,
-    newCount: state.leads.filter((l) => l.status === 'yangi').length,
-  });
+adminRouter.get('/games/images', requireAdminAuth(), (_req, res) => {
+  res.json({ gameImages: db.getState().gameImages || {} });
 });
 
-adminRouter.get('/leads/export', requireAdminAuth(), (req, res) => {
-  const state = db.getState();
-  const filtered = filterLeadsList(state.leads, req.query as Record<string, unknown>);
-  const header = ['Sana', 'Ism', 'Telefon', 'Kurslar', 'Mavzular', 'Holat', 'Izoh'].join(',');
-  const rows = filtered.map((lead) =>
-    [
-      escapeCsvCell(lead.created_at.slice(0, 16).replace('T', ' ')),
-      escapeCsvCell(lead.name || '-'),
-      escapeCsvCell(lead.phone),
-      escapeCsvCell(lead.interested_courses.join(' | ')),
-      escapeCsvCell(lead.interested_topics.join(' | ')),
-      escapeCsvCell(lead.status),
-      escapeCsvCell(lead.note || ''),
-    ].join(',')
-  );
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', 'attachment; filename="lingouz-arizalar.csv"');
-  res.send(`\uFEFF${[header, ...rows].join('\n')}`);
-});
+adminRouter.post(
+  '/games/:gameId/image',
+  requireAdminAuth(['owner', 'admin']),
+  (req: AuthedRequest, res) => {
+    const gameParsed = AdminGameIdSchema.safeParse(req.params.gameId);
+    if (!gameParsed.success) {
+      res.status(400).json({ error: "Noto'g'ri o'yin ID" });
+      return;
+    }
+    const schema = z.object({
+      fileName: z.string().min(1).max(120).optional(),
+      base64Data: z.string().min(16).max(8_000_000),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Rasm ma'lumoti noto'g'ri" });
+      return;
+    }
 
-adminRouter.patch('/leads/:id', requireAdminAuth(['owner', 'admin', 'moderator']), (req: AuthedRequest, res) => {
-  const schema = z.object({
-    status: z.enum(['yangi', "bog'langan", 'rad etilgan']).optional(),
-    note: z.string().max(500).optional(),
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "Ariza ma'lumoti noto'g'ri" });
-    return;
-  }
+    const base64Body = parsed.data.base64Data.includes(',')
+      ? parsed.data.base64Data.split(',')[1]
+      : parsed.data.base64Data;
+    const buffer = Buffer.from(base64Body, 'base64');
+    if (buffer.length < 32 || buffer.length > 4_000_000) {
+      res.status(400).json({ error: 'Rasm hajmi 4 MB dan oshmasligi kerak' });
+      return;
+    }
 
-  const state = db.getState();
-  const lead = state.leads.find((l) => l.id === req.params.id);
-  if (!lead) {
-    res.status(404).json({ error: 'Ariza topilmadi' });
-    return;
-  }
+    const detected = detectImageFile(buffer);
+    if (!detected) {
+      res.status(400).json({ error: 'Faqat PNG, JPG yoki WEBP rasm yuklang' });
+      return;
+    }
 
-  if (parsed.data.status) {
-    lead.status = parsed.data.status;
-  }
-  if (typeof parsed.data.note === 'string') {
-    lead.note = parsed.data.note.trim().slice(0, 500);
-  }
-  lead.updated_at = new Date().toISOString();
-  db.addAudit(
-    req.auth!.sub,
-    req.auth!.name || 'Admin',
-    'LEAD_UPDATE',
-    'lead',
-    lead.id,
-    `Ariza holati: ${lead.status}`
-  );
-  db.save();
-  res.json({ ok: true, lead });
-});
+    fs.mkdirSync(serverConfig.imagesDir, { recursive: true });
+    const outName = `game-${gameParsed.data}-${Date.now()}${detected.ext}`;
+    const resolved = safeResolveWithin(serverConfig.imagesDir, outName);
+    if (!resolved) {
+      res.status(400).json({ error: 'Fayl nomi xato' });
+      return;
+    }
 
-adminRouter.delete('/leads/:id', requireAdminAuth(['owner', 'admin']), (req: AuthedRequest, res) => {
-  const state = db.getState();
-  const idx = state.leads.findIndex((l) => l.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Ariza topilmadi' });
-    return;
+    const state = db.getState();
+    const prevUrl = state.gameImages[gameParsed.data];
+    if (prevUrl && prevUrl.startsWith('/api/media/images/')) {
+      const oldResolved = safeResolveWithin(
+        serverConfig.imagesDir,
+        prevUrl.replace('/api/media/images/', '')
+      );
+      if (oldResolved && fs.existsSync(oldResolved)) {
+        try {
+          fs.unlinkSync(oldResolved);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    fs.writeFileSync(resolved, buffer);
+    const imageUrl = `/api/media/images/${outName}`;
+    state.gameImages[gameParsed.data] = imageUrl;
+
+    db.addAudit(
+      req.auth!.sub,
+      req.auth!.name || 'Admin',
+      'GAME_IMAGE_UPLOAD',
+      'game',
+      gameParsed.data,
+      `${gameParsed.data} o'yini rasmi yangilandi`
+    );
+    db.save();
+
+    realtimeHub.broadcast({
+      type: 'games:images',
+      gameImages: state.gameImages,
+    });
+
+    res.json({ ok: true, imageUrl, gameImages: state.gameImages });
   }
-  const [removed] = state.leads.splice(idx, 1);
-  db.addAudit(
-    req.auth!.sub,
-    req.auth!.name || 'Admin',
-    'LEAD_DELETE',
-    'lead',
-    removed.id,
-    'Ariza ochirildi'
-  );
-  db.save();
-  res.json({ ok: true });
-});
+);
+
+adminRouter.delete(
+  '/games/:gameId/image',
+  requireAdminAuth(['owner', 'admin']),
+  (req: AuthedRequest, res) => {
+    const gameParsed = AdminGameIdSchema.safeParse(req.params.gameId);
+    if (!gameParsed.success) {
+      res.status(400).json({ error: "Noto'g'ri o'yin ID" });
+      return;
+    }
+
+    const state = db.getState();
+    const prevUrl = state.gameImages[gameParsed.data];
+    if (prevUrl && prevUrl.startsWith('/api/media/images/')) {
+      const oldResolved = safeResolveWithin(
+        serverConfig.imagesDir,
+        prevUrl.replace('/api/media/images/', '')
+      );
+      if (oldResolved && fs.existsSync(oldResolved)) {
+        try {
+          fs.unlinkSync(oldResolved);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    delete state.gameImages[gameParsed.data];
+    db.addAudit(
+      req.auth!.sub,
+      req.auth!.name || 'Admin',
+      'GAME_IMAGE_DELETE',
+      'game',
+      gameParsed.data,
+      `${gameParsed.data} o'yini rasmi o'chirildi`
+    );
+    db.save();
+
+    realtimeHub.broadcast({
+      type: 'games:images',
+      gameImages: state.gameImages,
+    });
+
+    res.json({ ok: true, gameImages: state.gameImages });
+  }
+);
 
 export default adminRouter;

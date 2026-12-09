@@ -92,6 +92,7 @@ export interface LingoState {
   musicPromptDismissed: boolean;
   localMusicTracks: MusicTrackMeta[];
   soundAssets: SoundAssetConfig[];
+  gameImages: Partial<Record<GameId, string>>;
   serverMeta: ServerMetaState;
 
   finishGame: (result: GameResultInput) => {
@@ -132,6 +133,7 @@ export interface LingoState {
   dismissMusicPrompt: () => void;
   setLocalMusicTracks: (tracks: MusicTrackMeta[]) => void;
   setSoundAssets: (assets: SoundAssetConfig[]) => void;
+  setGameImages: (images: Partial<Record<GameId, string>>) => void;
 
   // Backend Reconciliation
   applyServerAuth: (payload: {
@@ -208,6 +210,7 @@ export const useLingoStore = create<LingoState>()(
       musicPromptDismissed: false,
       localMusicTracks: [],
       soundAssets: [],
+      gameImages: {},
       serverMeta: {
         connected: false,
         token: null,
@@ -638,6 +641,7 @@ export const useLingoStore = create<LingoState>()(
       dismissMusicPrompt: () => set({ musicPromptDismissed: true }),
       setLocalMusicTracks: (tracks) => set({ localMusicTracks: tracks }),
       setSoundAssets: (assets) => set({ soundAssets: assets }),
+      setGameImages: (images) => set({ gameImages: images }),
 
       applyServerAuth: (payload) =>
         set((state) => {
