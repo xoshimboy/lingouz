@@ -12,6 +12,7 @@ const AI_SYSTEM_PROMPT =
   "Siz LingoUZ ta'lim platformasining yordamchisisiz. Ingliz tili, CapCut video montaj, mobilografiya va kompyuter savodxonligi bo'yicha qisqa, aniq va o'zbek tilida javob bering. Platforma bo'yicha savollarda foydalanuvchini /kurslar yoki Mini App ga yo'naltiring.";
 const AI_MAX_OUTPUT_TOKENS = 600;
 const AI_HISTORY_LIMIT = 10;
+const BOT_MOUNT_MAX_ATTEMPTS = 10;
 
 type ChatTurn = { role: 'user' | 'assistant'; content: string };
 const aiChatHistory = new Map<number, ChatTurn[]>();
@@ -95,7 +96,15 @@ class TelegramBotManager {
       return;
     }
     this.tokenSource = envToken ? 'env' : 'runtime';
-    void this.mountBotInstance(token, false);
+    void this.mountWithRetry(token);
+  }
+
+  private async mountWithRetry(token: string, attempt = 1): Promise<void> {
+    if (attempt > 1 && this.activeToken !== token) return;
+    const res = await this.mountBotInstance(token, false);
+    if (res.ok || attempt >= BOT_MOUNT_MAX_ATTEMPTS) return;
+    const delayMs = Math.min(60_000, 2_000 * 2 ** (attempt - 1));
+    setTimeout(() => void this.mountWithRetry(token, attempt + 1), delayMs);
   }
 
   private buildStartMessage(tgId: string, firstName: string, payload = '') {
