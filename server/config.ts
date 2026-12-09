@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import dotenv from 'dotenv';
 
-dotenv.config();
+dotenv.config({ path: ['.env.development.local', '.env'] });
 
 // Ephemeral per-process fallback only when JWT_SECRET env var is unset in dev preview
 const ephemeralJwtSecret = crypto.randomBytes(32).toString('hex');
