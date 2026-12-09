@@ -359,19 +359,6 @@ class TelegramBotManager {
 
     try {
       const me = await candidate.api.getMe();
-      await candidate.api
-        .setMyCommands([
-          { command: 'start', description: "Boshlash va o'quv platformasini ochish" },
-          { command: 'kurslar', description: '4 ta video kurs va 190 dars' },
-          { command: 'top', description: 'Haftalik Top 10 reyting' },
-          { command: 'statistika', description: "Shaxsiy o'quv statistikasi" },
-          { command: 'kunlik', description: 'Kunlik topshiriq va maqsad' },
-          { command: 'id', description: "Telegram User ID ni ko'rish" },
-          { command: 'admin', description: 'Admin panelga kirish (adminlar uchun)' },
-          { command: 'yordam', description: "Qo'llanma va buyruqlar" },
-        ])
-        .catch(() => {});
-
       await this.stopActiveInstance();
       this.bot = candidate;
       this.activeToken = token;
@@ -385,6 +372,19 @@ class TelegramBotManager {
           this.lastError = err instanceof Error ? err.message : 'Polling xatosi';
         });
       }
+
+      void candidate.api
+        .setMyCommands([
+          { command: 'start', description: "Boshlash va o'quv platformasini ochish" },
+          { command: 'kurslar', description: '4 ta video kurs va 190 dars' },
+          { command: 'top', description: 'Haftalik Top 10 reyting' },
+          { command: 'statistika', description: "Shaxsiy o'quv statistikasi" },
+          { command: 'kunlik', description: 'Kunlik topshiriq va maqsad' },
+          { command: 'id', description: "Telegram User ID ni ko'rish" },
+          { command: 'admin', description: 'Admin panelga kirish (adminlar uchun)' },
+          { command: 'yordam', description: "Qo'llanma va buyruqlar" },
+        ])
+        .catch(() => {});
 
       return { ok: true, username: this.botUsername };
     } catch (err) {
