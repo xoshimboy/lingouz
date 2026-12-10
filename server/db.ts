@@ -241,6 +241,8 @@ export interface DbBotUser {
   telegramId: string;
   username?: string;
   firstName: string;
+  lastName?: string;
+  photoUrl?: string;
   joinedAt: string;
   lastSeenAt: string;
 }

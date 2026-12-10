@@ -15,6 +15,10 @@ export const serverConfig = {
   usingEphemeralJwt: !(process.env.JWT_SECRET || '').trim(),
   adminPasscode: (process.env.ADMIN_PASSCODE || '').trim(),
   botToken: (process.env.BOT_TOKEN || '').trim(),
+  adminTelegramIds: (process.env.ADMIN_TELEGRAM_IDS || '7432319028')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
   allowedOrigins: (process.env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())
