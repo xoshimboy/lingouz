@@ -10,11 +10,15 @@ const ephemeralJwtSecret = crypto.randomBytes(32).toString('hex');
 export const serverConfig = {
   port: Number(process.env.PORT || 3000),
   nodeEnv: process.env.NODE_ENV || 'development',
-  appUrl: process.env.APP_URL || process.env.WEBAPP_URL || 'http://localhost:3000',
+  appUrl: process.env.APP_URL || process.env.WEBAPP_URL || 'https://lingouz-eta.vercel.app',
   jwtSecret: (process.env.JWT_SECRET || '').trim() || ephemeralJwtSecret,
   usingEphemeralJwt: !(process.env.JWT_SECRET || '').trim(),
   adminPasscode: (process.env.ADMIN_PASSCODE || '').trim(),
   botToken: (process.env.BOT_TOKEN || '').trim(),
+  adminTelegramIds: (process.env.ADMIN_TELEGRAM_IDS || '7432319028')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
   allowedOrigins: (process.env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())

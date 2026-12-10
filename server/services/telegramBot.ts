@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Bot, InlineKeyboard } from 'grammy';
 import type { User } from 'grammy/types';
 import pino from 'pino';
@@ -8,6 +10,8 @@ const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 
 const MINI_APP_BUTTON_TEXT = 'LingoUZ ni ochish';
 const MINI_APP_MENU_TEXT = 'LingoUZ';
+const ADMIN_PANEL_BUTTON_TEXT = 'Admin panelni ochish';
+const MAX_PROFILE_PHOTO_BYTES = 2_000_000;
 
 const REPLIES = {
   welcome: (name: string, count: number) =>
@@ -32,6 +36,8 @@ const REPLIES = {
       '',
       `Botimizda ${count} ta o‘quvchi bor.`,
     ].join('\n'),
+  adminPanelReady: 'Admin panel tayyor. Ochish uchun tugmani bosing.',
+  adminPanelNeedsHttps: 'Admin panel uchun APP_URL https bo‘lishi kerak.',
 };
 
 function miniAppUrl(): string | null {
@@ -39,9 +45,18 @@ function miniAppUrl(): string | null {
   return url.startsWith('https://') ? url : null;
 }
 
+function adminPanelUrl(): string | null {
+  const url = miniAppUrl();
+  return url ? `${url.replace(/\/+$/, '')}/admin` : null;
+}
+
 function miniAppKeyboard(): InlineKeyboard | undefined {
   const url = miniAppUrl();
   return url ? new InlineKeyboard().webApp(MINI_APP_BUTTON_TEXT, url) : undefined;
+}
+
+function isAdminTelegramUser(userId: number): boolean {
+  return serverConfig.adminTelegramIds.includes(String(userId));
 }
 
 async function setMiniAppMenuButton(bot: Bot): Promise<void> {
@@ -55,21 +70,59 @@ async function setMiniAppMenuButton(bot: Bot): Promise<void> {
   });
 }
 
-function recordBotUser(from: User): number {
+async function downloadProfilePhoto(bot: Bot, userId: number): Promise<string | undefined> {
+  const { photos } = await bot.api.getUserProfilePhotos(userId, { limit: 1 });
+  const sizes = photos[0];
+  if (!sizes || sizes.length === 0) return undefined;
+
+  const largest = sizes[sizes.length - 1];
+  const file = await bot.api.getFile(largest.file_id);
+  if (!file.file_path) return undefined;
+
+  const response = await fetch(
+    `https://api.telegram.org/file/bot${serverConfig.botToken}/${file.file_path}`
+  );
+  if (!response.ok) return undefined;
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (buffer.length === 0 || buffer.length > MAX_PROFILE_PHOTO_BYTES) return undefined;
+
+  fs.mkdirSync(serverConfig.avatarsDir, { recursive: true });
+  const fileName = `tg-${userId}.jpg`;
+  fs.writeFileSync(path.join(serverConfig.avatarsDir, fileName), buffer);
+  return `/api/media/avatars/${fileName}?v=${Date.now()}`;
+}
+
+async function recordBotUser(bot: Bot, from: User, refreshPhoto: boolean): Promise<number> {
   const state = db.getState();
   const telegramId = String(from.id);
-  const now = new Date().toISOString();
   const existing = state.botUsers.find((u) => u.telegramId === telegramId);
 
-  if (existing) {
-    existing.username = from.username;
-    existing.firstName = from.first_name;
-    existing.lastSeenAt = now;
+  let photoUrl: string | undefined;
+  if (refreshPhoto || !existing?.photoUrl) {
+    try {
+      photoUrl = await downloadProfilePhoto(bot, from.id);
+    } catch (error) {
+      logger.warn({ err: String(error), telegramId }, 'Telegram profil rasmini olib bo‘lmadi');
+    }
+  }
+
+  const now = new Date().toISOString();
+  const current = state.botUsers.find((u) => u.telegramId === telegramId);
+
+  if (current) {
+    current.username = from.username;
+    current.firstName = from.first_name;
+    current.lastName = from.last_name;
+    current.lastSeenAt = now;
+    current.photoUrl = photoUrl ?? current.photoUrl;
   } else {
     state.botUsers.push({
       telegramId,
       username: from.username,
       firstName: from.first_name,
+      lastName: from.last_name,
+      photoUrl,
       joinedAt: now,
       lastSeenAt: now,
     });
@@ -85,12 +138,26 @@ function createTelegramBot(token: string): Bot {
   bot.chatType('private').on('message', async (ctx) => {
     if (!ctx.from) return;
 
-    const totalCount = recordBotUser(ctx.from);
     const command = ctx.message.text?.trim().split(/[\s@]/, 1)[0].toLowerCase();
+    const isStart = command === '/start';
 
+    if (command === '/panel') {
+      if (!isAdminTelegramUser(ctx.from.id)) return;
+      const panelUrl = adminPanelUrl();
+      if (!panelUrl) {
+        await ctx.reply(REPLIES.adminPanelNeedsHttps);
+        return;
+      }
+      await ctx.reply(REPLIES.adminPanelReady, {
+        reply_markup: new InlineKeyboard().webApp(ADMIN_PANEL_BUTTON_TEXT, panelUrl),
+      });
+      return;
+    }
+
+    const totalCount = await recordBotUser(bot, ctx.from, isStart);
     const replyMarkup = miniAppKeyboard();
 
-    if (command === '/start') {
+    if (isStart) {
       await ctx.reply(REPLIES.welcome(ctx.from.first_name, totalCount), { reply_markup: replyMarkup });
       return;
     }
