@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import { MotionConfig, motion } from 'motion/react';
 import { DictionaryScreen } from './components/dictionary/DictionaryScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { GamesHub } from './components/games/GamesHub';
 import { HomeScreen } from './components/home/HomeScreen';
 import { ProfileSettingsSheet } from './components/home/ProfileSettingsSheet';
 import { LessonsScreen } from './components/lessons/LessonsScreen';
@@ -17,8 +16,6 @@ import { AudioProvider } from './components/winter/AudioProvider';
 import { Fireworks } from './components/winter/Fireworks';
 import { SnowBurst } from './components/winter/SnowBurst';
 import { SnowfallCanvas } from './components/winter/SnowfallCanvas';
-import { GameShell } from './games/GameShell';
-import { getGameById } from './games/gamesRegistry';
 import {
   authenticateMiniApp,
   connectMiniAppWebSocket,
@@ -31,7 +28,7 @@ import { initTelegramMiniApp } from './lib/telegram';
 import { isNewYearCelebrationDay } from './lib/winter';
 import { useCourseStore } from './store/useCourseStore';
 import { useLingoStore } from './store/useLingoStore';
-import type { GameId, TabId } from './types';
+import type { TabId } from './types';
 
 const AdminApp = lazy(() =>
   import('./components/admin/AdminApp').then((m) => ({ default: m.AdminApp }))
@@ -75,14 +72,9 @@ export default function App() {
       return true;
     }
   });
-  const [runningGame, setRunningGame] = useState<{
-    gameId: GameId;
-    isDailyBonus: boolean;
-  } | null>(null);
   const [memoryGameActive, setMemoryGameActive] = useState(false);
 
   const user = useLingoStore((s) => s.user);
-  const selectedDifficulty = useLingoStore((s) => s.selectedDifficulty);
   const setActiveLessonId = useLingoStore((s) => s.setActiveLessonId);
   const winterMode = useLingoStore((s) => s.winterMode);
   const snowEnabled = useLingoStore((s) => s.snowEnabled);
@@ -191,8 +183,7 @@ export default function App() {
     );
   }
 
-  const activeGameEntry = runningGame ? getGameById(runningGame.gameId) : null;
-  const anyGameRunning = Boolean(activeGameEntry) || (activeTab === 'xotira' && memoryGameActive);
+  const anyGameRunning = activeTab === 'xotira' && memoryGameActive;
   const newYearCelebration = winterMode && isNewYearCelebrationDay();
 
   const handleGoToLesson = (lessonId: string) => {
@@ -232,52 +223,34 @@ export default function App() {
 
           <div aria-hidden={showOnboarding || undefined} className={showOnboarding ? 'pointer-events-none select-none' : undefined}>
             <main className="relative z-10 max-w-[480px] mx-auto px-4 min-h-screen flex flex-col">
-            {activeGameEntry && runningGame ? (
-              <GameShell
-                game={activeGameEntry}
-                difficulty={selectedDifficulty}
-                isDailyBonus={runningGame.isDailyBonus}
-                onExit={() => setRunningGame(null)}
-              />
-            ) : (
-              <motion.div
-                key={`tab-${activeTab}`}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.16 }}
-              >
-                {activeTab === 'home' && (
-                  <HomeScreen
-                    skipSkeleton={autostart}
-                    onGoToGames={() => handleSelectTab('games')}
-                    onGoToXotira={() => handleSelectTab('xotira')}
-                    onGoToLesson={handleGoToLesson}
-                    onOpenProfile={() => setProfileOpen(true)}
-                  />
-                )}
+            <motion.div
+              key={`tab-${activeTab}`}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16 }}
+            >
+              {activeTab === 'home' && (
+                <HomeScreen
+                  skipSkeleton={autostart}
+                  onGoToXotira={() => handleSelectTab('xotira')}
+                  onGoToLesson={handleGoToLesson}
+                  onOpenProfile={() => setProfileOpen(true)}
+                />
+              )}
 
-                {activeTab === 'games' && (
-                  <GamesHub
-                    onLaunchGame={(gameId, isDailyBonus) =>
-                      setRunningGame({ gameId, isDailyBonus })
-                    }
-                  />
-                )}
+              {activeTab === 'xotira' && (
+                <XotiraPortal onGameActiveChange={setMemoryGameActive} />
+              )}
 
-                {activeTab === 'xotira' && (
-                  <XotiraPortal onGameActiveChange={setMemoryGameActive} />
-                )}
+              {activeTab === 'lessons' && (
+                <LessonsScreen
+                  courseRoute={courseRoute}
+                  onNavigateCourse={handleNavigateCourse}
+                />
+              )}
 
-                {activeTab === 'lessons' && (
-                  <LessonsScreen
-                    courseRoute={courseRoute}
-                    onNavigateCourse={handleNavigateCourse}
-                  />
-                )}
-
-                {activeTab === 'dictionary' && <DictionaryScreen />}
-              </motion.div>
-            )}
+              {activeTab === 'dictionary' && <DictionaryScreen />}
+            </motion.div>
           </main>
 
           <Navbar

@@ -237,8 +237,17 @@ export interface DbMemoryUserStat {
   updatedAt: string;
 }
 
+export interface DbBotUser {
+  telegramId: string;
+  username?: string;
+  firstName: string;
+  joinedAt: string;
+  lastSeenAt: string;
+}
+
 export interface DbState {
   users: DbUser[];
+  botUsers: DbBotUser[];
   adminUsers: DbAdminUser[];
   gameSessions: DbGameSession[];
   gameResults: DbGameResult[];
@@ -372,6 +381,7 @@ function createSeedState(): DbState {
 
   return {
     users: seedUsers,
+    botUsers: [],
     adminUsers: [],
     gameSessions: [],
     gameResults: [],
@@ -499,6 +509,9 @@ class LocalDb {
         }
         if (!Array.isArray(this.state.memoryStats)) {
           this.state.memoryStats = [];
+        }
+        if (!Array.isArray(this.state.botUsers)) {
+          this.state.botUsers = [];
         }
         const portraits = [
           '/avatars/avatar-aziz.jpg',

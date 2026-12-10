@@ -38,7 +38,7 @@ Kalit kiritilmagan holatda ham tizim uzluksiz Web Audio sintezi bilan ishlaydi v
 
 1. `@BotFather` da `/newbot` orqali bot yarating va `BOT_TOKEN` ni `.env` ga kiriting.
 2. `/newapp` yoki `/setmenubutton` orqali Mini App URL (`https://sizning-domeningiz.uz`) ni ulang.
-3. Webhook ulash: `POST https://api.telegram.org/bot<BOT_TOKEN>/setWebhook?url=https://sizning-domeningiz.uz/api/bot/webhook&secret_token=<BOT_WEBHOOK_SECRET>`
+3. Bot server bilan birga long polling orqali ishlaydi, webhook sozlash shart emas. `/start` va `/stats` buyruqlari botga kirgan foydalanuvchilar sonini ko'rsatadi.
 4. **Birinchi Admin**: `/admin` sahifasini oching va birinchi Bosh admin parolini kiriting (yoki `.env` ga `ADMIN_TELEGRAM_IDS` qo'shing).
 
 ## Production Deploy (Docker / VPS / Railway / Render)

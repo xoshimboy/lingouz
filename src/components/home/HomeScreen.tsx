@@ -7,7 +7,6 @@ import { AchievementsStrip } from './AchievementsStrip';
 import { ChallengeList } from './ChallengeList';
 import { ContinueCard } from './ContinueCard';
 import { DailyGoalCard } from './DailyGoalCard';
-import { GameStatsCard } from './GameStatsCard';
 import { Leaderboard } from './Leaderboard';
 import { LevelCard } from './LevelCard';
 import { NotificationsSheet } from './NotificationsSheet';
@@ -18,7 +17,6 @@ import { WeeklyChart } from './WeeklyChart';
 import { WordOfTheDay } from './WordOfTheDay';
 
 interface HomeScreenProps {
-  onGoToGames: () => void;
   onGoToXotira?: () => void;
   onGoToLesson: (lessonId: string) => void;
   onOpenProfile: () => void;
@@ -26,7 +24,6 @@ interface HomeScreenProps {
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
-  onGoToGames,
   onGoToXotira,
   onGoToLesson,
   onOpenProfile,
@@ -40,7 +37,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const user = useLingoStore((s) => s.user);
   const stats = useLingoStore((s) => s.stats);
-  const gameStats = useLingoStore((s) => s.gameStats);
   const weeklyActivity = useLingoStore((s) => s.weeklyActivity);
   const lessons = useLingoStore((s) => s.lessons);
   const activeLessonId = useLingoStore((s) => s.activeLessonId);
@@ -206,13 +202,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               />
             </div>
           </section>
-
-          <GameStatsCard
-            gamesPlayed={stats.gamesPlayed}
-            gamesWon={stats.gamesWon}
-            gameStats={gameStats}
-            onGoToGames={onGoToGames}
-          />
 
           {/* Xotira Portali Statistika Bo'limi */}
           <section className="card-surface p-5 space-y-3" aria-label="Xotira statistikasi">
