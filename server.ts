@@ -16,6 +16,7 @@ import leaderboardRouter from './server/routes/leaderboard.ts';
 import memoryRouter from './server/routes/memory.ts';
 import musicRouter from './server/routes/music.ts';
 import ttsRouter from './server/routes/tts.ts';
+import { startTelegramBot } from './server/services/telegramBot.ts';
 import { realtimeHub } from './server/ws.ts';
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
@@ -130,8 +131,11 @@ async function startServer() {
     );
   });
 
+  const telegramBot = startTelegramBot();
+
   const shutdown = () => {
     realtimeHub.close();
+    void telegramBot?.stop().catch(() => undefined);
     httpServer.close(() => {
       process.exit(0);
     });

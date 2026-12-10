@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Brain, Gamepad2, Home, PackageSearch, Store } from 'lucide-react';
+import { Brain, Home, PackageSearch, Store } from 'lucide-react';
 import { useLingoStore } from '../store/useLingoStore';
 import { Avatar } from './Avatar';
 import type { TabId } from '../types';
@@ -20,7 +20,6 @@ const TABS: Array<{
   Icon: React.FC<{ className?: string; strokeWidth?: number }>;
 }> = [
   { id: 'home', label: 'Bosh sahifa', Icon: Home },
-  { id: 'games', label: "O'yinlar", Icon: Gamepad2 },
   { id: 'xotira', label: 'Xotira', Icon: Brain },
   { id: 'lessons', label: 'Darslar', Icon: PackageSearch },
   { id: 'dictionary', label: "Lug'at", Icon: Store },
